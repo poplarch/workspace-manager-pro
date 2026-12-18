@@ -95,7 +95,7 @@ bash scripts/build_universal.sh
 
 构建产物位于 `dist/` 目录：
 - `dist/工作区管理器 Pro.app`
-- `dist/WorkspaceManagerPro-macOS-universal.dmg`
+- `dist/WorkspaceManagerPro-v1.0.0-macOS-universal.dmg`
 
 ---
 
@@ -103,4 +103,4 @@ bash scripts/build_universal.sh
 
 仓库已配置 `.github/workflows/release.yml`：
 - 推送到 `main` / `master` 或发起 PR 时自动运行单元测试与通用版构建校验；
-- 推送版本标签（如 `git tag v1.0.0 && git push origin v1.0.0`）时，自动编译签名并创建 GitHub Release，附带上传 `WorkspaceManagerPro-macOS-universal.dmg`。
+- 推送版本标签（如 `git tag v1.0.0 && git push origin v1.0.0`）时，自动编译签名并创建 GitHub Release，附带上传 `WorkspaceManagerPro-v1.0.0-macOS-universal.dmg`。

@@ -6,10 +6,11 @@ cd "$ROOT_DIR"
 
 APP_NAME="工作区管理器 Pro"
 BUNDLE_ID="com.yangfan.workspacemanager.pro"
-VERSION="1.0.0"
+VERSION="${1:-${APP_VERSION:-1.0.0}}"
+VERSION="${VERSION#v}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
-DMG_PATH="$DIST_DIR/WorkspaceManagerPro-macOS-universal.dmg"
+DMG_PATH="$DIST_DIR/WorkspaceManagerPro-v${VERSION}-macOS-universal.dmg"
 
 echo "==> Building Release universal binary (arm64 + x86_64) for macOS 13.0+..."
 swift build --build-system native -c release --product WorkspaceManagerPro --arch arm64
@@ -23,7 +24,7 @@ if [ ! -f "$ARM_BIN" ] || [ ! -f "$X64_BIN" ]; then
   exit 1
 fi
 
-rm -rf "$APP_BUNDLE" "$DMG_PATH"
+rm -rf "$APP_BUNDLE" "$DIST_DIR"/WorkspaceManagerPro*-macOS-universal.dmg
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 lipo -create "$ARM_BIN" "$X64_BIN" -output "$APP_BUNDLE/Contents/MacOS/$APP_NAME"

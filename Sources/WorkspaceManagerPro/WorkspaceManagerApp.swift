@@ -1,0 +1,300 @@
+import AppKit
+import SwiftUI
+import WorkspaceManagerCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var appState: AppState?
+    private var keyMonitor: Any?
+    private var flagsMonitor: Any?
+    private var cmdHintWorkItem: DispatchWorkItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+        NSApp.setActivationPolicy(.regular)
+        DispatchQueue.main.async {
+            if let win = NSApp.windows.first {
+                self.configureWindow(win)
+            }
+        }
+    }
+
+    func configureWindow(_ win: NSWindow) {
+        guard let state = appState else { return }
+        state.mainWindow = win
+        win.delegate = self
+        win.tabbingMode = .disallowed
+        if win.tabGroup?.isTabBarVisible == true {
+            win.toggleTabBar(nil)
+        }
+        if win.toolbar == nil {
+            let tb = NSToolbar(identifier: "MainToolbar")
+            tb.showsBaselineSeparator = false
+            win.toolbar = tb
+        }
+        win.toolbarStyle = .unifiedCompact
+        win.titlebarSeparatorStyle = .none
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.styleMask.insert(.fullSizeContentView)
+        win.isMovableByWindowBackground = true
+        let tbH = win.frame.height - win.contentLayoutRect.height
+        if tbH >= 28 && tbH <= 60 {
+            state.titlebarHeight = tbH
+        }
+        let w = max(860, state.repo.config.winW)
+        let h = max(560, state.repo.config.winH)
+        win.setContentSize(NSSize(width: w, height: h))
+        win.center()
+        state.refreshTheme()
+        state.updateWindowTitle()
+        if state.statusBarController == nil {
+            state.statusBarController = StatusBarController(appState: state)
+        }
+        installKeyMonitor()
+        installFlagsMonitor()
+    }
+
+    private func hideCommandHints() {
+        cmdHintWorkItem?.cancel()
+        cmdHintWorkItem = nil
+        if appState?.showCommandHints == true {
+            appState?.showCommandHints = false
+        }
+    }
+
+    private func installFlagsMonitor() {
+        guard flagsMonitor == nil else { return }
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self = self, let state = self.appState else { return event }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let noModalOpen = !state.showSettingsSheet && !state.showHelpSheet && !state.showChangelogSheet
+                && state.noteEditorTargetPaths == nil && !state.saveHistorySheetActive
+                && state.renameWorkspaceTarget == nil && state.inlineEditingWorkspaceName == nil && state.renameDiskFileTarget == nil
+            if mods == .command && NSApp.isActive && noModalOpen {
+                if self.cmdHintWorkItem == nil && !state.showCommandHints {
+                    let work = DispatchWorkItem { [weak state] in
+                        state?.showCommandHints = true
+                    }
+                    self.cmdHintWorkItem = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+                }
+            } else {
+                self.hideCommandHints()
+            }
+            return event
+        }
+    }
+
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self, let state = self.appState else { return event }
+            self.hideCommandHints()
+            let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+
+            // Cmd+1..9 -> switch to workspace 1..9
+            if mods == .command,
+               let chars = event.charactersIgnoringModifiers,
+               chars.count == 1,
+               let digit = Int(chars),
+               (1...9).contains(digit) {
+                state.selectWorkspaceByIndex(digit - 1)
+                return nil
+            }
+
+            // Esc -> close QuickLook, clear filter, or hide main window (never swallow Esc for system panels)
+            if event.keyCode == 53 && mods.isEmpty {
+                if QuickLookCoordinator.shared.isVisible || event.window === state.mainWindow {
+                    state.handleEscapeKey()
+                    return nil
+                }
+                return event
+            }
+            // Ctrl+Tab / Ctrl+Shift+Tab -> switch page
+            if event.keyCode == 48 && (mods == .control || mods == [.control, .shift]) {
+                state.switchTab(state.activeTab == .workspaces ? .history : .workspaces)
+                return nil
+            }
+            // Option+Return -> rename single file (if file table focused) or current workspace
+            if mods == .option && (event.keyCode == 36 || event.keyCode == 76) && !(NSApp.keyWindow?.firstResponder is NSTextView) {
+                if NSApp.keyWindow?.firstResponder is InteractiveTableView {
+                    return event
+                }
+                if !state.selectedWorkspaceName.isEmpty {
+                    state.renameWorkspaceTarget = state.selectedWorkspaceName
+                }
+                return nil
+            }
+            // Option+Up / Option+Down -> move rows
+            if mods == .option && (event.keyCode == 126 || event.keyCode == 125) && state.activeTab == .workspaces {
+                state.moveWsRows(up: event.keyCode == 126)
+                return nil
+            }
+            // Up / Down / Return in workspace sidebar (when focus is not in file table or text field)
+            let noModalOpen = !state.showSettingsSheet && !state.showHelpSheet && !state.showChangelogSheet
+                && state.noteEditorTargetPaths == nil && !state.saveHistorySheetActive
+                && state.renameWorkspaceTarget == nil && state.inlineEditingWorkspaceName == nil && state.renameDiskFileTarget == nil
+            if noModalOpen && state.activeTab == .workspaces && state.wsSidebarVisible {
+                let fr = NSApp.keyWindow?.firstResponder
+                if !(fr is NSTextView) && !(fr is InteractiveTableView) {
+                    if mods.isEmpty && (event.keyCode == 126 || event.keyCode == 125) {
+                        state.selectAdjacentWorkspace(delta: event.keyCode == 126 ? -1 : 1)
+                        return nil
+                    }
+                    if mods.isEmpty && (event.keyCode == 36 || event.keyCode == 76) && !state.selectedWorkspaceName.isEmpty {
+                        state.launchSelectedWorkspaces()
+                        return nil
+                    }
+                }
+            }
+            return event
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        appState?.bringToFront()
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let state = appState else { return true }
+        if state.repo.config.minimizeOnClose {
+            state.hideToBackground()
+            return false
+        }
+        state.saveWindowGeometry()
+        return true
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        appState?.saveWindowGeometry()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        hideCommandHints()
+    }
+}
+
+@main
+struct WorkspaceManagerMacApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var state = AppState()
+
+    init() {
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
+    var body: some Scene {
+        Window("工作区管理器 Pro", id: "main") {
+            MainWindowView(state: state)
+                .onAppear {
+                    delegate.appState = state
+                    if let win = NSApp.windows.first, state.mainWindow !== win {
+                        delegate.configureWindow(win)
+                    }
+                }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("设置...") {
+                    state.showSettingsSheet = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+
+            CommandGroup(replacing: .newItem) {
+                Button("新建工作区") {
+                    state.focusNewWorkspaceInput()
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Button("添加文件到工作区...") {
+                    state.browseAndAddFiles()
+                }
+                .keyboardShortcut("o", modifiers: .command)
+
+                Button(state.activeTab == .history ? "将最近历史保存为工作区..." : "将当前列表另存为工作区...") {
+                    state.saveHistorySheetActive = true
+                }
+                .keyboardShortcut("s", modifiers: .command)
+
+                Divider()
+
+                Button("恢复上次会话") {
+                    state.restoreAutosavedSession()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
+
+            CommandGroup(replacing: .undoRedo) {
+                Button("撤销移除") {
+                    state.undoLastRemove()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+            }
+
+            CommandGroup(after: .pasteboard) {
+                Button("粘贴路径或文件到工作区") {
+                    if !(NSApp.keyWindow?.firstResponder is NSTextView) {
+                        state.pasteFilesFromPasteboard()
+                    }
+                }
+                .keyboardShortcut("v", modifiers: .command)
+            }
+
+            CommandGroup(after: .sidebar) {
+                Button("搜索 / 过滤文件") {
+                    state.focusSearch()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+
+                Button("聚焦工作区文件列表") {
+                    state.focusWorkspaceTable()
+                }
+                .keyboardShortcut("l", modifiers: .command)
+
+                Button("工作区管理") {
+                    state.switchTab(.workspaces)
+                }
+                .keyboardShortcut("1", modifiers: [.command, .shift])
+
+                Button("最近历史") {
+                    state.switchTab(.history)
+                }
+                .keyboardShortcut("2", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("收起 / 展开侧边栏") {
+                    state.toggleSidebar()
+                }
+                .keyboardShortcut("b", modifiers: .command)
+
+                Button("刷新当前视图") {
+                    if state.activeTab == .workspaces {
+                        state.loadCurrentWorkspaceFiles()
+                    } else {
+                        state.refreshHistoryTab()
+                    }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+            }
+
+            CommandGroup(replacing: .help) {
+                Button("快捷键与使用说明") {
+                    state.showHelpSheet = true
+                }
+                .keyboardShortcut("?", modifiers: .command)
+
+                Button("更新日志") {
+                    state.showChangelogSheet = true
+                }
+            }
+        }
+    }
+}

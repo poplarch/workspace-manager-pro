@@ -1,0 +1,317 @@
+import Foundation
+
+public let APP_VERSION = "1.0.0"
+
+public struct ChangelogEntry: Identifiable, Equatable {
+    public let id: String
+    public let version: String
+    public let date: String
+    public let items: [String]
+
+    public init(version: String, date: String, items: [String]) {
+        self.id = version
+        self.version = version
+        self.date = date
+        self.items = items
+    }
+}
+
+public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.0.0",
+        date: "2026-12-16",
+        items: [
+            "MacOS 原生版本：基于 SwiftUI + AppKit 1:1 复刻，原生支持 Apple Silicon (arm64) 与 Intel (x86_64) 通用二进制，完全兼容 PyQt5 版工作区数据与配置。",
+            "双主题与统一视觉：内置 GitHub 浅色与 JetBrains IDEA 深色主题（支持跟随系统与定时切换），全界面统一冷灰蓝选中高亮与 1px 细边框，文件列表采用 macOS Finder 原生 .inset 斑马纹及图标+名称合并列，悬浮仅在截断/备注/缺失时精简提示。",
+            "工作区管理：左对齐下划线顶栏、工作区条目/空白区双场景右键菜单（单色 SF Symbol 对齐）、置顶图钉与组内拖拽排序、导入导出、逐级父目录回退断链修复、重命名磁盘原文件（同步更新所有工作区与备注）、跨区移动/按住 ⌥ 复制、重复文件高亮定位、Delete 移除后 Cmd+Z 撤销、单色文件备注、删除按置顶/普通分组回选及安全移入废纸篓。",
+            "最近历史与高效归档：定时自动刷新 Spotlight 近期文档与静默快照备份、拖动文件自动弹出工作区栏并在松手后收回、右键「复制到工作区 ▶ 新建工作区并保存」、Cmd+S 上下文语义化智能命名（支持过滤词/单文件/公共目录）、Word→Excel→PPT→PDF 分类限流恢复。",
+            "Everything 风格检索与全键盘流：支持列表直接打字过滤、全拼/首字母、空格(与)/|(或)/!(排除)、ext: 按扩展名精准筛选（如 ext:pdf、ext:doc,wps）及 path: 查路径。",
+            "全键盘与原生体验：全局热键（默认 Ctrl+Cmd+W）与冲突探测、按住 ⌘ 显示工作区 ⌘1~⌘9 与 ⌘N 快捷提示、⌥↩ 重命名、⌘R 刷新、⌘? 帮助、选中文件按 Space 呼出 MacOS 原生 Quick Look 面板、记忆窗口与侧边栏尺寸、动态标题与 Dock 点击重开、居中双栏设置及可调运行日志级别（默认 Silent）。"
+        ]
+    )
+]
+
+public enum FileTypeGroup: String {
+    case doc = "DOC"
+    case xls = "XLS"
+    case ppt = "PPT"
+    case pdf = "PDF"
+    case img = "IMG"
+    case code = "CODE"
+    case zip = "ZIP"
+    case other = "OTHER"
+
+    public static func from(extension ext: String) -> FileTypeGroup {
+        let e = ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        switch e {
+        case "doc", "docx", "wps", "rtf", "pages": return .doc
+        case "xls", "xlsx", "et", "csv", "numbers": return .xls
+        case "ppt", "pptx", "dps", "key": return .ppt
+        case "pdf": return .pdf
+        case "png", "jpg", "jpeg", "gif", "bmp", "svg", "webp", "heic": return .img
+        case "py", "js", "ts", "ahk", "c", "cpp", "h", "java", "go", "rs", "swift", "json", "xml", "md", "txt": return .code
+        case "zip", "rar", "7z", "tar", "gz": return .zip
+        default: return .other
+        }
+    }
+}
+
+public func formatFileSize(_ bytes: Int64) -> String {
+    if bytes < 1024 { return "\(bytes) B" }
+    if bytes < 1024 * 1024 { return String(format: "%.1f KB", Double(bytes) / 1024.0) }
+    if bytes < 1024 * 1024 * 1024 { return String(format: "%.2f MB", Double(bytes) / (1024.0 * 1024.0)) }
+    return String(format: "%.2f GB", Double(bytes) / (1024.0 * 1024.0 * 1024.0))
+}
+
+public func cleanImportedPath(_ line: String) -> String {
+    var clean = line.trimmingCharacters(in: CharacterSet(charactersIn: "\u{feff}")).trimmingCharacters(in: .whitespacesAndNewlines)
+    if clean.count >= 2 {
+        if (clean.first == "\"" && clean.last == "\"") || (clean.first == "'" && clean.last == "'") {
+            clean = String(clean.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+    if clean.lowercased().hasPrefix("file://") {
+        if let url = URL(string: clean), !url.path.isEmpty {
+            return url.path
+        }
+        let stripped = String(clean.dropFirst(7))
+        return stripped.removingPercentEncoding ?? stripped
+    }
+    return clean
+}
+
+public struct FileEntry: Identifiable, Hashable {
+    public var id: String { path }
+    public let path: String
+    public let name: String
+    public let sizeBytes: Int64
+    public let sizeStr: String
+    public let mtime: TimeInterval
+    public let timeStr: String
+    public let sortKey: String
+    public let exists: Bool
+    public let isDirectory: Bool
+    public var note: String
+
+    public let nameBlob: String
+    public let pathBlob: String
+    public var noteBlob: String
+
+    private static let dateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return df
+    }()
+
+    public static func fromPath(_ rawPath: String, note: String = "") -> FileEntry {
+        let path = cleanImportedPath(rawPath)
+        let url = URL(fileURLWithPath: path)
+        let name = url.lastPathComponent.isEmpty ? path : url.lastPathComponent
+
+        let fm = FileManager.default
+        var isDirObj: ObjCBool = false
+        let exists = fm.fileExists(atPath: path, isDirectory: &isDirObj)
+        let isDir = exists && isDirObj.boolValue
+
+        var sizeBytes: Int64 = 0
+        var mtime: TimeInterval = 0
+        var timeStr = "文件不存在"
+        var sizeStr = "-"
+
+        if exists {
+            if let attrs = try? fm.attributesOfItem(atPath: path) {
+                if !isDir, let sz = attrs[.size] as? NSNumber {
+                    sizeBytes = sz.int64Value
+                }
+                if let modDate = attrs[.modificationDate] as? Date {
+                    mtime = modDate.timeIntervalSince1970
+                }
+                if isDir {
+                    // Shallow scan (direct children only, max 200) for folder activity time
+                    if let children = try? fm.contentsOfDirectory(atPath: path) {
+                        for child in children.prefix(200) {
+                            let childPath = (path as NSString).appendingPathComponent(child)
+                            if let cattrs = try? fm.attributesOfItem(atPath: childPath),
+                               let cmod = cattrs[.modificationDate] as? Date {
+                                let cm = cmod.timeIntervalSince1970
+                                if cm > mtime { mtime = cm }
+                            }
+                        }
+                    }
+                    sizeStr = "<文件夹>"
+                } else {
+                    sizeStr = formatFileSize(sizeBytes)
+                }
+                timeStr = dateFormatter.string(from: Date(timeIntervalSince1970: mtime))
+            } else {
+                timeStr = "-"
+                sizeStr = "-"
+            }
+        }
+
+        let ext = url.pathExtension.lowercased()
+        let group = FileTypeGroup.from(extension: ext).rawValue
+        let sortKey = isDir ? "00_DIR_\(name)" : "\(group)_\(ext)_\(name)"
+
+        let (namePy, nameInit) = PinyinHelper.tokens(for: name)
+        let (pathPy, pathInit) = PinyinHelper.tokens(for: path)
+        let nameBlob = "\(name.lowercased()) \(namePy) \(nameInit)"
+        let pathBlob = "\(path.lowercased().replacingOccurrences(of: "\\", with: "/")) \(pathPy) \(pathInit)"
+
+        let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let noteBlob: String
+        if cleanNote.isEmpty {
+            noteBlob = ""
+        } else {
+            let (notePy, noteInit) = PinyinHelper.tokens(for: cleanNote)
+            noteBlob = "\(cleanNote.lowercased()) \(notePy) \(noteInit)"
+        }
+
+        return FileEntry(
+            path: path,
+            name: name,
+            sizeBytes: sizeBytes,
+            sizeStr: sizeStr,
+            mtime: mtime,
+            timeStr: timeStr,
+            sortKey: sortKey,
+            exists: exists,
+            isDirectory: isDir,
+            note: cleanNote,
+            nameBlob: nameBlob,
+            pathBlob: pathBlob,
+            noteBlob: noteBlob
+        )
+    }
+
+    private func scoreTerm(_ term: String) -> Int {
+        guard !term.isEmpty else { return 1 }
+        if term.hasPrefix("ext:") {
+            let raw = String(term.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+            guard !raw.isEmpty else { return 1 }
+            if isDirectory || sizeStr == "<文件夹>" { return 0 }
+            let fileExt = (name as NSString).pathExtension.lowercased()
+            guard !fileExt.isEmpty else { return 0 }
+            let targets = Set(raw.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }.filter { !$0.isEmpty })
+            return targets.contains(fileExt) ? 90 : 0
+        }
+        if term.hasPrefix("path:") {
+            let sub = String(term.dropFirst(5)).replacingOccurrences(of: "\\", with: "/")
+            guard !sub.isEmpty else { return 1 }
+            return pathBlob.contains(sub) ? 40 : 0
+        }
+        if term.contains("/") || term.contains("\\") {
+            let sub = term.replacingOccurrences(of: "\\", with: "/")
+            return pathBlob.contains(sub) ? 40 : 0
+        }
+
+        let nameLow = name.lowercased()
+        if nameLow.hasPrefix(term) { return 100 }
+        if nameLow.contains(term) { return 80 }
+        if nameBlob.contains(term) { return 50 }
+        if !noteBlob.isEmpty && noteBlob.contains(term) { return 45 }
+        return 0
+    }
+
+    public func matchScore(query: String) -> Int {
+        let kw = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !kw.isEmpty else { return 1 }
+        var total = 0
+        for tokenSub in kw.split(whereSeparator: { $0.isWhitespace }) {
+            let token = String(tokenSub)
+            if token.hasPrefix("!"), token.count > 1 {
+                if scoreTerm(String(token.dropFirst())) > 0 { return 0 }
+                total += 1
+            } else if token.contains("|") {
+                let alts = token.split(separator: "|").map(String.init).filter { !$0.isEmpty }
+                guard !alts.isEmpty else { continue }
+                let best = alts.map { scoreTerm($0) }.max() ?? 0
+                if best == 0 { return 0 }
+                total += best
+            } else {
+                let sc = scoreTerm(token)
+                if sc == 0 { return 0 }
+                total += sc
+            }
+        }
+        return total > 0 ? total : 1
+    }
+
+    public func matches(query: String) -> Bool {
+        matchScore(query: query) > 0
+    }
+}
+
+public struct WorkspaceSummary: Identifiable, Hashable {
+    public var id: String { name }
+    public let name: String
+    public let mtime: TimeInterval
+    public let isPinned: Bool
+    public let fileCount: Int
+
+    public init(name: String, mtime: TimeInterval, isPinned: Bool, fileCount: Int) {
+        self.name = name
+        self.mtime = mtime
+        self.isPinned = isPinned
+        self.fileCount = fileCount
+    }
+}
+
+public enum LogLevel: String, CaseIterable, Identifiable {
+    case silent
+    case error
+    case info
+    case debug
+
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .silent: return "Silent（静默，不输出日志）"
+        case .error: return "Error（仅错误）"
+        case .info: return "Info（关键操作）"
+        case .debug: return "Debug（详细调试）"
+        }
+    }
+}
+
+public enum ThemeMode: String, CaseIterable, Identifiable {
+    case system
+    case schedule
+    case light
+    case dark
+
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .schedule: return "按时间段切换深色"
+        case .light: return "GitHub 浅色"
+        case .dark: return "JetBrains IDEA 深色"
+        }
+    }
+}
+
+public struct AppConfig: Equatable {
+    public var autoSaveInterval: Int = 1
+    public var restoreWpsCount: Int = 3
+    public var restoreEtCount: Int = 3
+    public var restoreWppCount: Int = 3
+    public var restorePdfCount: Int = 3
+    public var maxScanFiles: Int = 40
+    public var fontSize: Int = 14
+    public var lastWorkspace: String = ""
+    public var winW: Int = 1180
+    public var winH: Int = 740
+    public var sidebarWidth: Int = 250
+    public var pinnedWorkspaces: [String] = []
+    public var workspaceOrder: [String] = []
+    public var globalHotkey: String = "Ctrl+Cmd+W"
+    public var hideAfterLaunch: Bool = false
+    public var minimizeOnClose: Bool = true
+    public var themeMode: String = "system"
+    public var darkStartHour: Int = 19
+    public var darkEndHour: Int = 7
+    public var logLevel: String = "silent"
+
+    public init() {}
+}

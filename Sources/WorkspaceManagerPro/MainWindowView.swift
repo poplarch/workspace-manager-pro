@@ -227,7 +227,7 @@ struct MainWindowView: View {
         VStack(spacing: 10) {
             // Header row
             HStack(spacing: 8) {
-                Text(state.selectedWorkspaceName.isEmpty ? "未选择工作区" : state.selectedWorkspaceName)
+                Text(state.isGlobalWsSearchActive ? "全部工作区检索" : (state.selectedWorkspaceName.isEmpty ? "未选择工作区" : state.selectedWorkspaceName))
                     .font(.system(size: state.fontSize, weight: .semibold))
                     .foregroundColor(Color(hex: pal.textStrong))
 
@@ -310,9 +310,11 @@ struct MainWindowView: View {
                 .cornerRadius(8)
             }
 
-            // File Table or Empty Drop Zone
+            // File Table or Empty Drop Zone / Global Search Fallback
             if state.wsEntries.isEmpty && state.wsFilterText.isEmpty {
                 emptyDropZone(pal: pal)
+            } else if !state.isGlobalWsSearchActive && state.filteredWsEntries.isEmpty && state.globalWsFallbackCount > 0 {
+                globalSearchFallbackView(pal: pal)
             } else {
                 FileTableView(
                     entries: state.filteredWsEntries,
@@ -320,6 +322,7 @@ struct MainWindowView: View {
                     palette: pal,
                     fontSize: state.fontSize,
                     isWorkspaceMode: true,
+                    isGlobalSearchMode: state.isGlobalWsSearchActive,
                     isActive: state.activeTab == .workspaces,
                     focusTrigger: state.focusWsTableTrigger,
                     allWorkspaces: state.workspaces,
@@ -341,6 +344,7 @@ struct MainWindowView: View {
                     onPreviewSelected: { QuickLookCoordinator.shared.togglePreview(paths: $0) },
                     onEditNotes: { state.openNoteEditor(for: $0) },
                     onRenameFile: { state.renameDiskFileTarget = $0 },
+                    onJumpToWorkspace: { wsName, path in state.jumpToWorkspace(named: wsName, selectingPath: path) },
                     onTransferToWorkspace: { ws, paths, move in state.transferPaths(paths, toWorkspace: ws, move: move) },
                     onMoveToTrash: { state.moveToTrash($0) },
                     onHeaderClick: { col in state.toggleSortPreview(column: col) },
@@ -383,6 +387,26 @@ struct MainWindowView: View {
                 .stroke(Color(hex: pal.borderLight), lineWidth: 1)
         )
         .cornerRadius(12)
+    }
+
+    @ViewBuilder
+    private func globalSearchFallbackView(pal: ThemePalette) -> some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Text("当前工作区无匹配项")
+                .font(.system(size: state.fontSize + 1, weight: .semibold))
+                .foregroundColor(Color(hex: pal.text))
+            Text("在其他工作区找到 \(state.globalWsFallbackCount) 个匹配文件")
+                .font(.system(size: max(12, state.fontSize - 1)))
+                .foregroundColor(Color(hex: pal.textSec))
+            Button("查看全部工作区结果") {
+                state.switchToGlobalWsSearch()
+            }
+            .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: state.fontSize))
+            .padding(.top, 4)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -573,7 +597,7 @@ struct InlineFilterField: View {
                 .stroke(Color(hex: isFocused.wrappedValue ? palette.focusBorder : palette.border), lineWidth: 1)
         )
         .cornerRadius(6)
-        .help("支持拼音/首字母、备注检索\n组合：空格(与)  |(或)  !(排除)\n限定：ext:pdf,docx  path:目录（或直接输入 /）\n快捷键：⌘F 聚焦 · ↩ 打开首项 · Esc 清空")
+        .help("支持拼音/首字母、备注检索\n组合：空格(与)  |(或)  !(排除)\n限定：all:跨全区  ext:pdf,docx  path:目录（或 /）\n快捷键：⌘F 聚焦 · ↩ 打开首项 · Esc 清空")
     }
 }
 

@@ -53,6 +53,8 @@ final class AppState: ObservableObject {
     @Published var sortPreviewActive: Bool = false
     @Published var sortColumn: FileSortColumn?
     @Published var sortAscending: Bool = true
+    @Published var isGlobalWsSearchActive: Bool = false
+    @Published var globalWsFallbackCount: Int = 0
 
     @Published var effectiveTheme: String = "light"
     @Published var statusMessage: String = "就绪 | 按 ⌘? 查看帮助 | 支持拖拽文件或 ⌘V 粘贴路径"
@@ -396,11 +398,68 @@ final class AppState: ObservableObject {
         statusMessage = "已加载工作区 [\(target)]（共 \(wsEntries.count) 个条目）"
     }
 
-    func applyWsFilter() {
-        var list = wsEntries
+    private func entriesForWorkspace(_ wsName: String) -> [FileEntry] {
+        if let cached = wsEntriesCache[wsName] {
+            return cached.map { e in
+                var copy = e
+                copy.updateNote(repo.getNote(for: e.path))
+                return copy
+            }
+        }
+        let paths = repo.loadFileList(url: repo.wsURL(wsName))
+        let built = paths.map { FileEntry.fromPath($0, note: repo.getNote(for: $0)) }
+        wsEntriesCache[wsName] = built
+        return built
+    }
+
+    private func buildAllWorkspacesEntries(query: String, excludeWorkspace: String? = nil) -> [FileEntry] {
+        var result: [FileEntry] = []
+        for ws in workspaces {
+            if let ex = excludeWorkspace, ws.name == ex { continue }
+            let entries = entriesForWorkspace(ws.name)
+            for var e in entries {
+                if query.isEmpty || e.matches(query: query) {
+                    e.sourceWorkspace = ws.name
+                    result.append(e)
+                }
+            }
+        }
+        return result
+    }
+
+    func switchToGlobalWsSearch() {
         let kw = wsFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !kw.isEmpty {
-            list = list.filter { $0.matches(query: kw) }
+        guard !kw.lowercased().hasPrefix("all:") else { return }
+        wsFilterText = "all:\(kw)"
+    }
+
+    func jumpToWorkspace(named wsName: String, selectingPath path: String) {
+        wsFilterText = ""
+        isGlobalWsSearchActive = false
+        globalWsFallbackCount = 0
+        selectWorkspace(wsName)
+        selectedWsPaths = [path]
+    }
+
+    func applyWsFilter() {
+        let kw = wsFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var list: [FileEntry]
+        if kw.lowercased().hasPrefix("all:") {
+            isGlobalWsSearchActive = true
+            globalWsFallbackCount = 0
+            let subKw = String(kw.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            list = buildAllWorkspacesEntries(query: subKw)
+        } else {
+            isGlobalWsSearchActive = false
+            list = wsEntries
+            if !kw.isEmpty {
+                list = list.filter { $0.matches(query: kw) }
+            }
+            if !kw.isEmpty && list.isEmpty {
+                globalWsFallbackCount = buildAllWorkspacesEntries(query: kw, excludeWorkspace: selectedWorkspaceName).count
+            } else {
+                globalWsFallbackCount = 0
+            }
         }
         if sortPreviewActive, let col = sortColumn {
             list.sort { a, b in

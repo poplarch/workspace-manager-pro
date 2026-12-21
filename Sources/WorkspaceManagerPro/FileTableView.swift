@@ -9,6 +9,7 @@ struct FileTableView: NSViewRepresentable {
     let palette: ThemePalette
     let fontSize: CGFloat
     let isWorkspaceMode: Bool
+    var isGlobalSearchMode: Bool = false
     let isActive: Bool
     var focusTrigger: Int = 0
     let allWorkspaces: [WorkspaceSummary]
@@ -29,6 +30,7 @@ struct FileTableView: NSViewRepresentable {
     var onEditNotes: ([String]) -> Void
     var onRenameFile: ((String) -> Void)?
     var onSaveAsNewWorkspace: (() -> Void)?
+    var onJumpToWorkspace: ((String, String) -> Void)?
     var onTransferToWorkspace: (String, [String], Bool) -> Void
     var onMoveToTrash: ([String]) -> Void
     var onHeaderClick: ((FileSortColumn) -> Void)?
@@ -480,6 +482,16 @@ struct FileTableView: NSViewRepresentable {
             revealItem.representedObject = paths
             menu.addItem(revealItem)
 
+            if parent.isGlobalSearchMode, paths.count == 1,
+               let entry = cachedEntries.first(where: { $0.path == paths[0] }),
+               !entry.sourceWorkspace.isEmpty {
+                let jumpItem = NSMenuItem(title: "定位到工作区「\(entry.sourceWorkspace)」", action: #selector(ctxJumpToWs(_:)), keyEquivalent: "")
+                jumpItem.attributedTitle = makeMenuTitle("定位到工作区「\(entry.sourceWorkspace)」", symbol: "arrow.right.circle")
+                jumpItem.target = self
+                jumpItem.representedObject = (entry.sourceWorkspace, entry.path)
+                menu.addItem(jumpItem)
+            }
+
             if parent.isWorkspaceMode {
                 let noteItem = NSMenuItem(title: "添加 / 编辑备注...", action: #selector(ctxEditNote), keyEquivalent: "")
                 noteItem.attributedTitle = makeMenuTitle("添加 / 编辑备注...", symbol: "note.text")
@@ -567,7 +579,7 @@ struct FileTableView: NSViewRepresentable {
 
             menu.addItem(.separator())
 
-            if parent.isWorkspaceMode {
+            if parent.isWorkspaceMode && !parent.isGlobalSearchMode {
                 let removeItem = NSMenuItem(title: "从工作区移除", action: #selector(ctxRemove), keyEquivalent: "\u{8}")
                 removeItem.keyEquivalentModifierMask = []
                 removeItem.attributedTitle = makeMenuTitle("从工作区移除", symbol: "minus.circle")
@@ -602,6 +614,12 @@ struct FileTableView: NSViewRepresentable {
 
         @objc private func ctxSaveAsNewWorkspace() {
             parent.onSaveAsNewWorkspace?()
+        }
+
+        @objc private func ctxJumpToWs(_ sender: NSMenuItem) {
+            if let pair = sender.representedObject as? (String, String) {
+                parent.onJumpToWorkspace?(pair.0, pair.1)
+            }
         }
 
         @objc private func ctxCopyToWs(_ sender: NSMenuItem) {
@@ -816,7 +834,7 @@ final class NameNoteCellView: NSView {
 
             noteContainer.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             noteContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            noteContainer.widthAnchor.constraint(lessThanOrEqualToConstant: 140),
+            noteContainer.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
 
             noteBadge.leadingAnchor.constraint(equalTo: noteContainer.leadingAnchor, constant: 6),
             noteBadge.trailingAnchor.constraint(equalTo: noteContainer.trailingAnchor, constant: -6),
@@ -837,11 +855,20 @@ final class NameNoteCellView: NSView {
         nameLabel.font = NSFont.systemFont(ofSize: fontSize)
         nameLabel.textColor = entry.exists ? NSColor(hex: palette.text) : NSColor(hex: palette.danger)
 
-        if entry.note.isEmpty {
+        let badgeText: String
+        if !entry.sourceWorkspace.isEmpty && !entry.note.isEmpty {
+            badgeText = "\(entry.sourceWorkspace) · \(entry.note)"
+        } else if !entry.sourceWorkspace.isEmpty {
+            badgeText = entry.sourceWorkspace
+        } else {
+            badgeText = entry.note
+        }
+
+        if badgeText.isEmpty {
             noteContainer.isHidden = true
         } else {
             noteContainer.isHidden = false
-            noteBadge.stringValue = entry.note
+            noteBadge.stringValue = badgeText
             noteBadge.font = NSFont.systemFont(ofSize: max(11, fontSize - 2), weight: .medium)
             noteBadge.textColor = NSColor(hex: palette.badgeText)
             noteContainer.layer?.backgroundColor = NSColor(hex: palette.badgeBg).cgColor

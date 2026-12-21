@@ -25,7 +25,7 @@ public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
             "双主题与统一视觉：内置 GitHub 浅色与 JetBrains IDEA 深色主题（支持跟随系统与定时切换），全界面统一冷灰蓝选中高亮与 1px 细边框，文件列表采用 macOS Finder 原生 .inset 斑马纹及图标+名称合并列，悬浮仅在截断/备注/缺失时精简提示。",
             "工作区管理：左对齐下划线顶栏、工作区条目/空白区双场景右键菜单（单色 SF Symbol 对齐）、置顶图钉与组内拖拽排序、导入导出、逐级父目录回退断链修复、重命名磁盘原文件（同步更新所有工作区与备注）、跨区移动/按住 ⌥ 复制、重复文件高亮定位、Delete 移除后 Cmd+Z 撤销、单色文件备注、删除按置顶/普通分组回选及安全移入废纸篓。",
             "最近历史与高效归档：定时自动刷新 Spotlight 近期文档与静默快照备份、拖动文件自动弹出工作区栏并在松手后收回、右键「复制到工作区 ▶ 新建工作区并保存」、Cmd+S 上下文语义化智能命名（支持过滤词/单文件/公共目录）、Word→Excel→PPT→PDF 分类限流恢复。",
-            "Everything 风格检索与全键盘流：支持列表直接打字过滤、全拼/首字母、空格(与)/|(或)/!(排除)、ext: 按扩展名精准筛选（如 ext:pdf、ext:doc,wps）及 path: 查路径。",
+            "Everything 风格检索与全键盘流：支持列表直接打字过滤、全拼/首字母、空格(与)/|(或)/!(排除)、ext: 按扩展名精准筛选（如 ext:pdf、ext:doc,wps）、path: 查路径，以及 all: 跨全工作区检索（含 0 命中兜底提示与右键定位所属工作区）。",
             "全键盘与原生体验：全局热键（默认 Ctrl+Cmd+W）与冲突探测、按住 ⌘ 显示工作区 ⌘1~⌘9 与 ⌘N 快捷提示、⌥↩ 重命名、⌘R 刷新、⌘? 帮助、选中文件按 Space 呼出 MacOS 原生 Quick Look 面板、记忆窗口与侧边栏尺寸、动态标题与 Dock 点击重开、居中双栏设置及可调运行日志级别（默认 Silent）。"
         ]
     )
@@ -81,7 +81,7 @@ public func cleanImportedPath(_ line: String) -> String {
 }
 
 public struct FileEntry: Identifiable, Hashable {
-    public var id: String { path }
+    public var id: String { sourceWorkspace.isEmpty ? path : "\(sourceWorkspace)::\(path)" }
     public let path: String
     public let name: String
     public let sizeBytes: Int64
@@ -92,6 +92,7 @@ public struct FileEntry: Identifiable, Hashable {
     public let exists: Bool
     public let isDirectory: Bool
     public var note: String
+    public var sourceWorkspace: String = ""
 
     public let nameBlob: String
     public let pathBlob: String
@@ -159,13 +160,7 @@ public struct FileEntry: Identifiable, Hashable {
         let pathBlob = "\(path.lowercased().replacingOccurrences(of: "\\", with: "/")) \(pathPy) \(pathInit)"
 
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let noteBlob: String
-        if cleanNote.isEmpty {
-            noteBlob = ""
-        } else {
-            let (notePy, noteInit) = PinyinHelper.tokens(for: cleanNote)
-            noteBlob = "\(cleanNote.lowercased()) \(notePy) \(noteInit)"
-        }
+        let noteBlob = Self.buildNoteBlob(cleanNote)
 
         return FileEntry(
             path: path,
@@ -182,6 +177,19 @@ public struct FileEntry: Identifiable, Hashable {
             pathBlob: pathBlob,
             noteBlob: noteBlob
         )
+    }
+
+    public static func buildNoteBlob(_ raw: String) -> String {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "" }
+        let (notePy, noteInit) = PinyinHelper.tokens(for: clean)
+        return "\(clean.lowercased()) \(notePy) \(noteInit)"
+    }
+
+    public mutating func updateNote(_ raw: String) {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.note = clean
+        self.noteBlob = Self.buildNoteBlob(clean)
     }
 
     private func scoreTerm(_ term: String) -> Int {

@@ -1,0 +1,117 @@
+# WorkspaceManager Pro
+
+<p>
+  <a href="README.md">简体中文</a> | <strong>English</strong>
+</p>
+
+**Organize scattered files into workspaces, find anything in 1 second, and hand them straight to AI.**
+
+A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0+, Universal Binary for Apple Silicon & Intel). It only tracks associations between files and workspaces — **never moving, modifying, or damaging your original files on disk**.
+
+---
+
+## Download & Install
+
+- Download the latest **`.dmg` installer from [GitHub Releases](https://github.com/poplarch/workspace-manager-pro/releases/latest)**, open it, and drag the app into **Applications**.
+- On first launch, if macOS shows an unidentified developer warning, go to **System Settings → Privacy & Security → Open Anyway**.
+
+---
+
+## 5 Key Highlights
+
+### 1. Workspace Management: Organize Files Without Moving Originals
+- **Zero-intrusion links**: Group scattered documents from Desktop, Downloads, and project folders into dedicated workspaces. Pressing `⌫` removes only the workspace entry (not the file on disk), with full `⌘Z` undo support.
+- **Native Finder feel**: Pin frequent workspaces to the top, reorder by dragging, add file notes, fix broken paths automatically, rename original files in place with `⌥↩`, and preview any file instantly with `Space` (Quick Look).
+
+### 2. Find Any File in 1 Second: Pinyin, Initials & Smart Filters
+- **Type-to-filter**: Start typing directly inside the file list to filter immediately — supports full Chinese Pinyin and initials.
+- **Power filters**:
+  - `ext:pdf` or `ext:doc,wps`: filter by file extension
+  - `all:keyword`: search across all workspaces at once
+  - Space (AND), `|` (OR), `!` (exclude)
+
+### 3. Recent History Archiving: Save What You Just Worked On
+- Automatically aggregates recently opened documents so you no longer have to dig through Finder folders.
+- Drag files onto the left workspace sidebar to archive, or press `⌘S` to auto-generate a smart workspace name from keywords or filenames. One-click restore (`⇧⌘R`) is also available for recent Word / Excel / PPT / PDF files.
+
+### 4. Built-in Gemini AI Assistant: Drop Files & Ask Away
+- **Ask anywhere**: Deep-dive in the multi-session AI workbench, or summon the standalone **Quick Chat** floating window anytime with `Ctrl+Alt+Space` without interrupting your current app.
+- **Effortless context**: Drag & drop files or images **anywhere** in the chat window, or paste screenshots with `⌘V`. Use `+ Workspace Files` to pick across multiple workspaces, inspect attached files, filter-remove, or clear all in one click.
+- **Offline document parsing**: Extracts text locally from PDF, Word, Excel, PPT, code, and plain text files, paired with Google web search grounding and collapsible thinking steps.
+- **Long-session minimap**: A left-edge question dot rail syncs as you scroll, shows clean plain-text hover previews, jumps straight to any turn on click, and automatically collapses older days into capsule groups.
+- **Rich rendering & follow-ups**: Renders Mermaid diagrams (with a zoomable preview window), KaTeX math formulas, syntax-highlighted code, embedded video cards, and smart follow-up suggestions. API keys are encrypted locally so app updates won't trigger repeated Keychain prompts.
+
+### 5. Dual Themes & Keyboard-First Workflow
+- Built-in **GitHub Light** and **JetBrains IDEA Dark** themes with system-sync and scheduled auto-switching, plus live UI font scaling (12–20px).
+- **Hold `⌘` cheat badges**: Hold `⌘` to reveal `⌘1~⌘9` (switch workspaces or AI sessions) and `⌘N` badges; toggle the main window globally with `Ctrl+Cmd+W`.
+
+---
+
+## Screenshots
+
+### Workspace Management (Light / Dark)
+<p align="center">
+  <img src="docs/screenshots/workspace-light.jpg" width="49%" alt="Workspace Management - GitHub Light" />
+  <img src="docs/screenshots/workspace-dark.jpg" width="49%" alt="Workspace Management - IDEA Dark" />
+</p>
+
+### Recent History & Quick Archiving
+<p align="center">
+  <img src="docs/screenshots/history-light.jpg" width="49%" alt="Recent History - GitHub Light" />
+  <img src="docs/screenshots/history-dark.jpg" width="49%" alt="Recent History - IDEA Dark" />
+</p>
+
+### AI Knowledge Assistant (Minimap + Rich Media)
+<p align="center">
+  <img src="docs/screenshots/ai-light.jpg" width="49%" alt="AI Assistant - GitHub Light" />
+  <img src="docs/screenshots/ai-dark.jpg" width="49%" alt="AI Assistant - IDEA Dark" />
+</p>
+
+### Preferences
+<p align="center">
+  <img src="docs/screenshots/settings-appearance.png" width="49%" alt="Settings - Appearance" />
+  <img src="docs/screenshots/settings-session.jpg" width="49%" alt="Settings - Session" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/settings-system.jpg" width="49%" alt="Settings - System & Hotkeys" />
+  <img src="docs/screenshots/settings-ai.png" width="49%" alt="Settings - AI & Models" />
+</p>
+
+---
+
+## Essential Shortcuts
+
+| Category | Shortcut | Action |
+| :--- | :--- | :--- |
+| **Global** | `Ctrl+Cmd+W` | Show / hide main window (customizable) |
+| | `Ctrl+Alt+Space` | Toggle Quick Chat floating window (customizable) |
+| **Navigation** | `⌃Tab` / `⇧⌘1~3` | Switch between Workspaces / History / AI Assistant |
+| | `⌘1 ~ ⌘9` | Jump to workspace or AI session 1–9 (hold `⌘` for badges) |
+| | `↑ / ↓` | Previous / next workspace or AI session (`⌥⌘↑/↓` inside AI input) |
+| **Files & Search** | `⌘F` / Type directly | Search or instant-filter files (Pinyin, `ext:`, `all:`) |
+| | `Space` / `↩` / `⌘↩` | Quick Look / Open file / Reveal in Finder |
+| | `⌘S` / `⌫` / `⌘Z` | Save as new workspace / Remove entry / Undo |
+| **AI Chat** | `↩` / `⇧↩` | Send message / New line |
+| | `⌘V` / Drag & Drop | Paste or drop images/files anywhere as attachments |
+| | `⌘ + Click chip` | Send follow-up suggestion immediately (click to edit) |
+
+Press `⌘?` inside the app for the complete shortcut reference.
+
+---
+
+<details>
+<summary>Developer Build & Automated Release (click to expand)</summary>
+
+Requires macOS 13+ and Xcode Command Line Tools (Swift 5.9+):
+
+```bash
+# Run automated test suites
+swift run --build-system native WorkspaceManagerCoreTestRunner
+
+# Build Universal Binary (.app + .dmg)
+bash scripts/build_universal.sh
+```
+
+Build outputs are placed in `dist/`. Pushing a `v*` tag triggers `.github/workflows/release.yml` to build and publish a GitHub Release automatically.
+
+</details>

@@ -1,5 +1,9 @@
 # 工作区管理器 Pro (WorkspaceManager Pro)
 
+<p>
+  <strong>简体中文</strong> | <a href="README.en.md">English</a>
+</p>
+
 **把分散在各处的文件按“工作区”管起来，1 秒搜到，直接交给 AI 读懂。**
 
 一款专为 macOS 打造的高效文件工作区管理与 **AI 知识助手**（支持 macOS 13.0+，原生兼容 Apple Silicon 与 Intel 芯片）。它只记录文件与工作区的关联，**绝不擅自移动或破坏你的磁盘原文件**。

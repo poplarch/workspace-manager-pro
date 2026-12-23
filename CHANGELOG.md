@@ -4,16 +4,20 @@
 
 - **原生 AI 助手（Google Gemini）**：
   - 新增「AI 助手」主标签页与独立 **Quick Chat 全局快速提问浮窗**（默认 `Ctrl+Alt+Space`，不弹主窗口、可配置失焦隐藏），支持流式输出、停止生成、模型按置顶与使用频率排序、思考深度（低 / 中 / 高）切换与思考过程折叠展示。
-  - 支持 **Google 联网搜索** 与引用来源胶囊、Gemini API Key macOS 钥匙串（Keychain）安全存储、自定义 API Base URL、AI 专用代理（HTTP / SOCKS5）及可调请求超时（30~600s）。
-- **多模态工作区上下文分析**：
-  - 支持一键挂载当前工作区全部文件、拖拽或 `⌘V` 直接粘贴剪贴板图片与文件作为上下文附件，离线提取 PDF、Word/Excel/PPT、代码与纯文本内容，并提供附件缩略图与原生 Quick Look 预览。
+  - 支持 **Google 联网搜索** 与引用来源胶囊、Gemini API Key **本地 `CryptoKit` AES-GCM 加密存储**（`0o600` 权限，彻底消除升级后系统钥匙串反复弹窗，支持从旧钥匙串一键导入）、自定义 API Base URL、AI 专用代理（HTTP / SOCKS5）及可调请求超时（30~600s）。
+- **多模态工作区上下文与附件管理**：
+  - 支持拖放文件/图片至会话窗口**任意位置**（含文本输入区）或 `⌘V` 粘贴剪贴板图片与文件作为上下文附件，离线提取 PDF、Word/Excel/PPT、代码与纯文本内容，并提供附件缩略图与原生 Quick Look 预览。
+  - 全面升级 `+ 工作区文件` 弹窗：支持工作区横向胶囊切换（超 4 个自动折叠为 `更多(N)`）、`全部工作区`（支持 `ws:` 跨区检索）、`已附加(N)` 筛选管理、`清空附件` / `筛选移除` 与动态高度列表展示。
+- **长会话快捷导航（Antigravity 风格）**：
+  - 新增消息区左侧提问圆点导航栏，支持滚动同步高亮、悬停纯文本摘要卡片（自动剥离 Markdown 符号）、点击直达对应轮次，超过 10 轮时自动将较早对话按自然日合并为胶囊分组。
+  - 新增右下角无干扰「回到顶部 / 回到底部」跳转按钮（仅滚动时显现、静止 `1.8s` 自动淡出，流式中断时保留「恢复跟随」提示）。
 - **完整富媒体 Markdown 渲染**：
-  - 支持离线 KaTeX 数学公式（`$$...$$`、`\[...\]` 块级渲染与行内公式）、Mermaid 流程图/时序图（含流式输出防抖与源码切换）、GitHub 风格代码语法高亮、GFM 任务列表与删除线、Callout 提示框（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`）、`<details>` 折叠块、交互式脚注、表格列宽自适应，以及 YouTube / Bilibili 视频预览卡片与内嵌浮窗播放。
+  - 支持离线 KaTeX 数学公式（`$$...$$`、`\[...\]` 块级渲染与行内公式）、Mermaid 现代 `base` 主题流程图/时序图（平滑曲线、圆角节点、胶囊连线标签、最高 `2400px` 展示及独立「放大查看」缩放窗口）、GitHub 风格代码语法高亮、GFM 任务列表与删除线、Callout 提示框（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`）、`<details>` 折叠块、交互式脚注、表格列宽自适应，以及 YouTube / Bilibili 视频预览卡片与内嵌浮窗播放。
 - **智能续问与高效会话流**：
   - 支持回答结束后自动生成「猜你想问」建议（点击替换/追加与会话级持久化、`⌘` 点击直接发送）、会话归档/置顶/重命名/搜索、快捷键 `↑ / ↓`（输入区可用 `⌥⌘↑/↓`，展开归档后可穿透切换）及按住 `⌘` 浮现 `⌘1~⌘9` 快速切换会话，支持一键复制 Markdown / 富文本。
-- **工程重构、性能优化与自动化测试**：
+- **工程重构、极限性能优化与自动化测试**：
   - 抽取 `MarkdownCore`、`HistoryWorkspaceNameSuggester` 等纯核心逻辑至 `WorkspaceManagerCore`，拆分为 5 大模块化自动化测试套件（`CoreUtils`、`RepositoryAndFiles`、`AIStoreAndModels`、`MarkdownAndMedia`、`AppKitSmoke`）并接入构建脚本门禁。
-  - 新增 `MarkdownParser` 与 `CodeSyntaxHighlighter` 线程安全 LRU/NSCache 缓存，显著降低 AI 流式输出与长对话滚动重绘开销，并消除全部 Swift 编译警告。
+  - 新增 `WebKitWarmup`、`MermaidSVGCache`、`KaTeXHeightCache`、`MarkdownParser`、`CodeSyntaxHighlighter` 与 `MarkdownTextView` 正文 `AttributedString` 多层缓存，结合文档高度变化驱动的冷启动底部自动对齐，大幅消除会话切换卡顿并保持 0 编译警告。
 
 ## v1.0.0 (2026-12-18)
 

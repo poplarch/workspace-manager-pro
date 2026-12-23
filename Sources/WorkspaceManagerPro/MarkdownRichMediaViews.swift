@@ -164,6 +164,46 @@ struct MarkdownImageBlockView: View {
 
 // MARK: - Mermaid Flowchart / Diagram Renderer
 
+private final class CachedMermaidSVG: NSObject {
+    let code: String
+    let isDark: Bool
+    let svg: String
+    let height: CGFloat
+
+    init(code: String, isDark: Bool, svg: String, height: CGFloat) {
+        self.code = code
+        self.isDark = isDark
+        self.svg = svg
+        self.height = height
+    }
+}
+
+private enum MermaidSVGCache {
+    static let cache: NSCache<NSString, CachedMermaidSVG> = {
+        let c = NSCache<NSString, CachedMermaidSVG>()
+        c.countLimit = 120
+        return c
+    }()
+
+    static func key(code: String, isDark: Bool) -> NSString {
+        "\(isDark ? 1 : 0)|\(code.count)|\(code.hashValue)" as NSString
+    }
+
+    static func get(code: String, isDark: Bool) -> CachedMermaidSVG? {
+        guard let entry = cache.object(forKey: key(code: code, isDark: isDark)),
+              entry.code == code,
+              entry.isDark == isDark else {
+            return nil
+        }
+        return entry
+    }
+
+    static func set(code: String, isDark: Bool, svg: String, height: CGFloat) {
+        let entry = CachedMermaidSVG(code: code, isDark: isDark, svg: svg, height: height)
+        cache.setObject(entry, forKey: key(code: code, isDark: isDark))
+    }
+}
+
 private final class MermaidCardState: ObservableObject {
     @Published var showSource: Bool = false
     @Published var renderedHeight: CGFloat = 180
@@ -189,6 +229,26 @@ struct MermaidDiagramCardView: View {
                     .foregroundColor(Color(hex: palette.textSec))
 
                 Spacer()
+
+                if !state.renderFailed {
+                    Button {
+                        MermaidPreviewPanelController.shared.show(code: code, palette: palette)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 10))
+                            Text("放大查看")
+                        }
+                        .font(.system(size: max(10.5, fontSize - 3)))
+                        .foregroundColor(Color(hex: palette.textSec))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: palette.bgWin).opacity(0.6))
+                        .cornerRadius(5)
+                    }
+                    .buttonStyle(.plain)
+                    .help("在独立可缩放窗口中查看大图")
+                }
 
                 Button {
                     state.showSource.toggle()
@@ -248,17 +308,18 @@ struct MermaidDiagramCardView: View {
                 }
                 .background(Color(hex: palette.isDark ? "#12151B" : "#F8F9FB"))
             } else {
+                let cachedHeight = MermaidSVGCache.get(code: code, isDark: palette.isDark)?.height
                 MermaidWebView(
                     code: code,
                     isDark: palette.isDark,
                     onHeightChanged: { h in
-                        state.renderedHeight = max(120, min(680, h))
+                        state.renderedHeight = max(120, min(2400, h))
                     },
                     onRenderFailed: { failed in
                         state.renderFailed = failed
                     }
                 )
-                .frame(height: state.renderedHeight)
+                .frame(height: cachedHeight.map { max(120, min(2400, $0)) } ?? state.renderedHeight)
                 .background(Color(hex: palette.isDark ? "#12151B" : "#FFFFFF"))
             }
         }
@@ -280,6 +341,43 @@ struct MermaidDiagramCardView: View {
     }
 }
 
+@MainActor
+enum WebKitWarmup {
+    private static var didWarmUp = false
+    private static var warmupWebView: WKWebView?
+
+    static func warmUpIfNeeded() {
+        guard !didWarmUp else { return }
+        didWarmUp = true
+        DispatchQueue.global(qos: .utility).async {
+            _ = MermaidWebView.cachedMermaidJS
+            _ = KaTeXWebView.cachedKatexAssets
+        }
+        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        wv.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: nil)
+        warmupWebView = wv
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            warmupWebView = nil
+        }
+    }
+}
+
+private final class PassThroughScrollWKWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            if let outer = enclosingScrollView {
+                outer.scrollWheel(with: event)
+                return
+            }
+            if let next = nextResponder {
+                next.scrollWheel(with: event)
+                return
+            }
+        }
+        super.scrollWheel(with: event)
+    }
+}
+
 private struct MermaidWebView: NSViewRepresentable {
     let code: String
     let isDark: Bool
@@ -297,7 +395,7 @@ private struct MermaidWebView: NSViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController = ucc
 
-        let webView = WKWebView(frame: .zero, configuration: cfg)
+        let webView = PassThroughScrollWKWebView(frame: .zero, configuration: cfg)
         webView.setValue(false, forKey: "drawsBackground")
         context.coordinator.webView = webView
         loadHTML(into: webView, context: context)
@@ -313,7 +411,7 @@ private struct MermaidWebView: NSViewRepresentable {
         }
     }
 
-    private static func locateMermaidJS() -> URL? {
+    fileprivate static func locateMermaidJS() -> URL? {
         if let bundled = Bundle.main.url(forResource: "mermaid.min", withExtension: "js") {
             return bundled
         }
@@ -322,23 +420,159 @@ private struct MermaidWebView: NSViewRepresentable {
         if FileManager.default.fileExists(atPath: devURL.path) {
             return devURL
         }
+        let sourceRelURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Resources/mermaid.min.js")
+        if FileManager.default.fileExists(atPath: sourceRelURL.path) {
+            return sourceRelURL
+        }
         return nil
+    }
+
+    fileprivate static let cachedMermaidJS: String? = {
+        guard let url = locateMermaidJS() else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }()
+
+    fileprivate static func mermaidExtraCSS(isDark: Bool) -> String {
+        let labelBg = isDark ? "rgba(18, 21, 27, 0.92)" : "rgba(255, 255, 255, 0.94)"
+        let labelColor = isDark ? "#CBD5E1" : "#334155"
+        return """
+          #diagram .node rect, #diagram .node polygon {
+            rx: 8px; ry: 8px;
+          }
+          #diagram .edgeLabel {
+            font-size: 12px !important;
+            color: \(labelColor) !important;
+          }
+          #diagram .labelBkg {
+            background-color: \(labelBg) !important;
+            border-radius: 6px !important;
+          }
+          #diagram .edgeLabel p {
+            margin: 0 !important;
+            padding: 0 !important;
+            color: \(labelColor) !important;
+          }
+          #diagram .edgeLabel span {
+            color: \(labelColor) !important;
+          }
+          #diagram .edgeLabel text, #diagram .edgeLabel tspan {
+            fill: \(labelColor) !important;
+          }
+          #diagram .cluster rect {
+            rx: 10px; ry: 10px;
+          }
+        """
+    }
+
+    fileprivate static func mermaidInitOptions(isDark: Bool) -> String {
+        if isDark {
+            return """
+            {
+              startOnLoad: false,
+              theme: 'base',
+              securityLevel: 'loose',
+              flowchart: { curve: 'basis', padding: 14, nodeSpacing: 42, rankSpacing: 50, htmlLabels: true },
+              themeVariables: {
+                darkMode: true,
+                background: '#12151B',
+                fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif',
+                fontSize: '13.5px',
+                primaryColor: '#1E293B',
+                primaryTextColor: '#E2E8F0',
+                primaryBorderColor: '#475569',
+                secondaryColor: '#172030',
+                secondaryTextColor: '#CBD5E1',
+                tertiaryColor: '#0F172A',
+                tertiaryTextColor: '#CBD5E1',
+                lineColor: '#94A3B8',
+                textColor: '#E2E8F0',
+                labelTextColor: '#CBD5E1',
+                edgeLabelBackground: '#12151B',
+                clusterBkg: '#161B22',
+                clusterBorder: '#30363D'
+              }
+            }
+            """
+        } else {
+            return """
+            {
+              startOnLoad: false,
+              theme: 'base',
+              securityLevel: 'loose',
+              flowchart: { curve: 'basis', padding: 14, nodeSpacing: 42, rankSpacing: 50, htmlLabels: true },
+              themeVariables: {
+                darkMode: false,
+                background: '#FFFFFF',
+                fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif',
+                fontSize: '13.5px',
+                primaryColor: '#EFF6FF',
+                primaryTextColor: '#1E293B',
+                primaryBorderColor: '#60A5FA',
+                secondaryColor: '#F8FAFC',
+                secondaryTextColor: '#334155',
+                tertiaryColor: '#F1F5F9',
+                tertiaryTextColor: '#334155',
+                lineColor: '#64748B',
+                textColor: '#1E293B',
+                labelTextColor: '#334155',
+                edgeLabelBackground: '#FFFFFF',
+                clusterBkg: '#F8FAFC',
+                clusterBorder: '#CBD5E1'
+              }
+            }
+            """
+        }
     }
 
     private func loadHTML(into webView: WKWebView, context: Context) {
         context.coordinator.lastCode = code
         context.coordinator.lastIsDark = isDark
 
-        let escapedCode = code
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-        let theme = isDark ? "dark" : "default"
         let bgHex = isDark ? "#12151B" : "#FFFFFF"
+        let extraCSS = Self.mermaidExtraCSS(isDark: isDark)
+
+        // Fast path: reuse cached SVG without loading/executing 3.4 MB mermaid.min.js
+        if let cached = MermaidSVGCache.get(code: code, isDark: isDark) {
+            let cachedHTML = """
+            <!doctype html>
+            <html>
+            <head>
+            <meta charset="utf-8">
+            <style>
+              html, body {
+                margin: 0; padding: 14px 16px;
+                background: \(bgHex);
+                overflow-x: auto; overflow-y: hidden;
+                font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+              }
+              #diagram { display: flex; justify-content: center; }
+              #diagram svg { max-width: 100%; height: auto; }
+              \(extraCSS)
+            </style>
+            </head>
+            <body>
+            <div id="diagram">\(cached.svg)</div>
+            </body>
+            </html>
+            """
+            webView.loadHTMLString(cachedHTML, baseURL: nil)
+            let h = cached.height
+            DispatchQueue.main.async {
+                self.onRenderFailed(false)
+                self.onHeightChanged(h)
+            }
+            return
+        }
+
+        let base64Code = Data(code.utf8).base64EncodedString()
+        let initOptions = Self.mermaidInitOptions(isDark: isDark)
 
         let scriptTag: String
-        if let localURL = Self.locateMermaidJS(),
-           let jsSource = try? String(contentsOf: localURL, encoding: .utf8) {
+        if let jsSource = Self.cachedMermaidJS {
             scriptTag = "<script>\(jsSource)</script>"
         } else {
             scriptTag = #"<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>"#
@@ -351,19 +585,19 @@ private struct MermaidWebView: NSViewRepresentable {
         <meta charset="utf-8">
         <style>
           html, body {
-            margin: 0; padding: 10px 12px;
+            margin: 0; padding: 14px 16px;
             background: \(bgHex);
             overflow-x: auto; overflow-y: hidden;
-            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
           }
           #diagram { display: flex; justify-content: center; }
           #diagram svg { max-width: 100%; height: auto; }
+          \(extraCSS)
         </style>
         \(scriptTag)
         </head>
         <body>
         <div id="diagram"></div>
-        <script id="mermaid-src" type="text/plain">\(escapedCode)</script>
         <script>
         (async function() {
           try {
@@ -371,13 +605,16 @@ private struct MermaidWebView: NSViewRepresentable {
               window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'error' });
               return;
             }
-            mermaid.initialize({ startOnLoad: false, theme: '\(theme)', securityLevel: 'loose' });
-            const raw = document.getElementById('mermaid-src').textContent;
+            const bin = atob('\(base64Code)');
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const raw = new TextDecoder('utf-8').decode(bytes);
+            mermaid.initialize(\(initOptions));
             const { svg } = await mermaid.render('mmd_' + Date.now(), raw);
             document.getElementById('diagram').innerHTML = svg;
             requestAnimationFrame(() => {
               const h = Math.ceil(document.body.scrollHeight);
-              window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'height', value: h });
+              window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'height', value: h, svg: svg });
             });
           } catch (e) {
             window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'error' });
@@ -403,6 +640,10 @@ private struct MermaidWebView: NSViewRepresentable {
 
         func scheduleLoad(code: String, isDark: Bool, action: @escaping () -> Void) {
             pendingWork?.cancel()
+            if MermaidSVGCache.get(code: code, isDark: isDark) != nil {
+                action()
+                return
+            }
             let work = DispatchWorkItem(block: action)
             pendingWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
@@ -411,10 +652,16 @@ private struct MermaidWebView: NSViewRepresentable {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String else { return }
+            let code = parent.code
+            let isDark = parent.isDark
             DispatchQueue.main.async {
                 if type == "height", let val = dict["value"] as? Double {
+                    let h = CGFloat(val)
+                    if let svg = dict["svg"] as? String, !svg.isEmpty {
+                        MermaidSVGCache.set(code: code, isDark: isDark, svg: svg, height: h)
+                    }
                     self.parent.onRenderFailed(false)
-                    self.parent.onHeightChanged(CGFloat(val))
+                    self.parent.onHeightChanged(h)
                 } else if type == "error" {
                     self.parent.onRenderFailed(true)
                 }
@@ -674,6 +921,47 @@ private final class MediaEscPanel: NSPanel {
 
 // MARK: - LaTeX Math Block View (KaTeX Offline WKWebView)
 
+private final class CachedKaTeXHeight: NSObject {
+    let latex: String
+    let isDark: Bool
+    let fontSize: CGFloat
+    let height: CGFloat
+
+    init(latex: String, isDark: Bool, fontSize: CGFloat, height: CGFloat) {
+        self.latex = latex
+        self.isDark = isDark
+        self.fontSize = fontSize
+        self.height = height
+    }
+}
+
+private enum KaTeXHeightCache {
+    static let cache: NSCache<NSString, CachedKaTeXHeight> = {
+        let c = NSCache<NSString, CachedKaTeXHeight>()
+        c.countLimit = 200
+        return c
+    }()
+
+    static func key(latex: String, isDark: Bool, fontSize: CGFloat) -> NSString {
+        "\(isDark ? 1 : 0)|\(Int(fontSize))|\(latex.count)|\(latex.hashValue)" as NSString
+    }
+
+    static func get(latex: String, isDark: Bool, fontSize: CGFloat) -> CGFloat? {
+        guard let entry = cache.object(forKey: key(latex: latex, isDark: isDark, fontSize: fontSize)),
+              entry.latex == latex,
+              entry.isDark == isDark,
+              Int(entry.fontSize) == Int(fontSize) else {
+            return nil
+        }
+        return entry.height
+    }
+
+    static func set(latex: String, isDark: Bool, fontSize: CGFloat, height: CGFloat) {
+        let entry = CachedKaTeXHeight(latex: latex, isDark: isDark, fontSize: fontSize, height: height)
+        cache.setObject(entry, forKey: key(latex: latex, isDark: isDark, fontSize: fontSize))
+    }
+}
+
 private final class MathBlockState: ObservableObject {
     @Published var renderedHeight: CGFloat = 68
     @Published var showSource: Bool = false
@@ -739,18 +1027,21 @@ struct MathBlockCardView: View {
                 }
                 .background(Color(hex: palette.isDark ? "#161B22" : "#F6F8FA"))
             } else {
+                let cachedHeight = KaTeXHeightCache.get(latex: latex, isDark: palette.isDark, fontSize: fontSize)
                 KaTeXWebView(
                     latex: latex,
                     isDark: palette.isDark,
                     fontSize: fontSize,
                     onHeightChanged: { h in
-                        state.renderedHeight = max(52, min(420, h))
+                        let clamped = max(52, min(420, h))
+                        KaTeXHeightCache.set(latex: latex, isDark: palette.isDark, fontSize: fontSize, height: clamped)
+                        state.renderedHeight = clamped
                     },
                     onRenderFailed: { failed in
                         state.renderFailed = failed
                     }
                 )
-                .frame(height: state.renderedHeight)
+                .frame(height: cachedHeight ?? state.renderedHeight)
                 .background(Color(hex: palette.isDark ? "#12151B" : "#FFFFFF"))
             }
         }
@@ -780,7 +1071,7 @@ private struct KaTeXWebView: NSViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController = ucc
 
-        let webView = WKWebView(frame: .zero, configuration: cfg)
+        let webView = PassThroughScrollWKWebView(frame: .zero, configuration: cfg)
         webView.setValue(false, forKey: "drawsBackground")
         context.coordinator.webView = webView
         loadHTML(into: webView, context: context)
@@ -804,28 +1095,40 @@ private struct KaTeXWebView: NSViewRepresentable {
         if FileManager.default.fileExists(atPath: devURL.appendingPathComponent("katex.min.js").path) {
             return devURL
         }
+        let sourceRelURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Resources/katex", isDirectory: true)
+        if FileManager.default.fileExists(atPath: sourceRelURL.appendingPathComponent("katex.min.js").path) {
+            return sourceRelURL
+        }
         return nil
     }
+
+    fileprivate static let cachedKatexAssets: (dir: URL, css: String, js: String)? = {
+        guard let dir = locateKatexDir(),
+              let css = try? String(contentsOf: dir.appendingPathComponent("katex.min.css"), encoding: .utf8),
+              let js = try? String(contentsOf: dir.appendingPathComponent("katex.min.js"), encoding: .utf8) else {
+            return nil
+        }
+        return (dir, css, js)
+    }()
 
     private func loadHTML(into webView: WKWebView, context: Context) {
         context.coordinator.lastLatex = latex
         context.coordinator.lastIsDark = isDark
 
-        let escaped = latex
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+        let base64Latex = Data(latex.utf8).base64EncodedString()
         let bgHex = isDark ? "#12151B" : "#FFFFFF"
         let fgHex = isDark ? "#E6EDF3" : "#1F2328"
 
-        let katexDir = Self.locateKatexDir()
+        let katexDir = Self.cachedKatexAssets?.dir
         let cssTag: String
         let scriptTag: String
-        if let dir = katexDir,
-           let css = try? String(contentsOf: dir.appendingPathComponent("katex.min.css"), encoding: .utf8),
-           let js = try? String(contentsOf: dir.appendingPathComponent("katex.min.js"), encoding: .utf8) {
-            cssTag = "<style>\(css)</style>"
-            scriptTag = "<script>\(js)</script>"
+        if let assets = Self.cachedKatexAssets {
+            cssTag = "<style>\(assets.css)</style>"
+            scriptTag = "<script>\(assets.js)</script>"
         } else {
             cssTag = #"<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">"#
             scriptTag = #"<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>"#
@@ -853,7 +1156,6 @@ private struct KaTeXWebView: NSViewRepresentable {
         </head>
         <body>
         <div id="math"></div>
-        <script id="latex-src" type="text/plain">\(escaped)</script>
         <script>
         (function() {
           try {
@@ -861,7 +1163,10 @@ private struct KaTeXWebView: NSViewRepresentable {
               window.webkit.messageHandlers.katexBridge.postMessage({ type: 'error' });
               return;
             }
-            const raw = document.getElementById('latex-src').textContent;
+            const bin = atob('\(base64Latex)');
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const raw = new TextDecoder('utf-8').decode(bytes);
             const el = document.getElementById('math');
             katex.render(raw, el, { displayMode: true, throwOnError: false, strict: false });
             requestAnimationFrame(() => {
@@ -1013,5 +1318,156 @@ struct CollapsibleMarkdownBlockView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color(hex: palette.borderLight), lineWidth: 1)
         )
+    }
+}
+
+// MARK: - Standalone Zoomable Mermaid Preview Window
+
+@MainActor
+final class MermaidPreviewPanelController: NSObject, NSWindowDelegate {
+    static let shared = MermaidPreviewPanelController()
+
+    private var window: NSWindow?
+    private weak var webView: WKWebView?
+    private weak var zoomLabel: NSTextField?
+    private var zoomScale: CGFloat = 1.0
+
+    func show(code: String, palette: ThemePalette) {
+        let win: NSWindow
+        if let existing = window {
+            win = existing
+        } else {
+            win = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
+                styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            win.title = "Mermaid 图表预览"
+            win.isReleasedWhenClosed = false
+            win.minSize = NSSize(width: 480, height: 360)
+            win.delegate = self
+            win.center()
+            self.window = win
+        }
+
+        let container = NSView(frame: win.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 960, height: 720))
+        container.autoresizingMask = [.width, .height]
+
+        let toolbar = NSView(frame: NSRect(x: 0, y: container.bounds.height - 40, width: container.bounds.width, height: 40))
+        toolbar.autoresizingMask = [.width, .minYMargin]
+        toolbar.wantsLayer = true
+        toolbar.layer?.backgroundColor = NSColor(hex: palette.bgCard).cgColor
+
+        let hint = NSTextField(labelWithString: "支持双指捏合 / 滚动浏览")
+        hint.font = NSFont.systemFont(ofSize: 12)
+        hint.textColor = NSColor(hex: palette.textSec)
+        hint.frame = NSRect(x: 14, y: 11, width: 200, height: 18)
+        toolbar.addSubview(hint)
+
+        let zoomOutBtn = NSButton(title: "−", target: self, action: #selector(zoomOut))
+        zoomOutBtn.bezelStyle = .rounded
+        zoomOutBtn.frame = NSRect(x: container.bounds.width - 210, y: 7, width: 34, height: 26)
+        zoomOutBtn.autoresizingMask = [.minXMargin]
+        toolbar.addSubview(zoomOutBtn)
+
+        let label = NSTextField(labelWithString: "100%")
+        label.alignment = .center
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        label.textColor = NSColor(hex: palette.textStrong)
+        label.frame = NSRect(x: container.bounds.width - 174, y: 11, width: 52, height: 18)
+        label.autoresizingMask = [.minXMargin]
+        toolbar.addSubview(label)
+        self.zoomLabel = label
+
+        let zoomInBtn = NSButton(title: "+", target: self, action: #selector(zoomIn))
+        zoomInBtn.bezelStyle = .rounded
+        zoomInBtn.frame = NSRect(x: container.bounds.width - 120, y: 7, width: 34, height: 26)
+        zoomInBtn.autoresizingMask = [.minXMargin]
+        toolbar.addSubview(zoomInBtn)
+
+        let resetBtn = NSButton(title: "100%", target: self, action: #selector(resetZoom))
+        resetBtn.bezelStyle = .rounded
+        resetBtn.frame = NSRect(x: container.bounds.width - 80, y: 7, width: 64, height: 26)
+        resetBtn.autoresizingMask = [.minXMargin]
+        toolbar.addSubview(resetBtn)
+
+        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: container.bounds.width, height: container.bounds.height - 40))
+        wv.autoresizingMask = [.width, .height]
+        wv.allowsMagnification = true
+        wv.magnification = 1.0
+        self.zoomScale = 1.0
+        self.webView = wv
+
+        container.addSubview(wv)
+        container.addSubview(toolbar)
+        win.contentView = container
+
+        let base64Code = Data(code.utf8).base64EncodedString()
+        let initOptions = MermaidWebView.mermaidInitOptions(isDark: palette.isDark)
+        let extraCSS = MermaidWebView.mermaidExtraCSS(isDark: palette.isDark)
+        let bgHex = palette.isDark ? "#12151B" : "#FFFFFF"
+        let scriptTag: String
+        if let jsSource = MermaidWebView.cachedMermaidJS {
+            scriptTag = "<script>\(jsSource)</script>"
+        } else {
+            scriptTag = #"<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>"#
+        }
+
+        let html = """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <style>
+          html, body {
+            margin: 0; padding: 20px;
+            background: \(bgHex);
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+          }
+          #diagram { display: flex; justify-content: center; min-width: max-content; }
+          \(extraCSS)
+        </style>
+        \(scriptTag)
+        </head>
+        <body>
+        <div id="diagram"></div>
+        <script>
+        (async function() {
+          try {
+            const bin = atob('\(base64Code)');
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const raw = new TextDecoder('utf-8').decode(bytes);
+            mermaid.initialize(\(initOptions));
+            const { svg } = await mermaid.render('mmd_preview_' + Date.now(), raw);
+            document.getElementById('diagram').innerHTML = svg;
+          } catch (e) {}
+        })();
+        </script>
+        </body>
+        </html>
+        """
+        wv.loadHTMLString(html, baseURL: nil)
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func zoomIn() {
+        applyZoom(min(3.0, zoomScale + 0.25))
+    }
+
+    @objc private func zoomOut() {
+        applyZoom(max(0.5, zoomScale - 0.25))
+    }
+
+    @objc private func resetZoom() {
+        applyZoom(1.0)
+    }
+
+    private func applyZoom(_ scale: CGFloat) {
+        zoomScale = scale
+        webView?.setMagnification(scale, centeredAt: NSPoint(x: (webView?.bounds.midX ?? 0), y: (webView?.bounds.midY ?? 0)))
+        zoomLabel?.stringValue = "\(Int((scale * 100).rounded()))%"
     }
 }

@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.configureWindow(win)
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            WebKitWarmup.warmUpIfNeeded()
+        }
     }
 
     func configureWindow(_ win: NSWindow) {

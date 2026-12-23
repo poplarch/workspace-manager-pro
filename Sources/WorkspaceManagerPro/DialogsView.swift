@@ -296,13 +296,25 @@ struct SettingsDialogView: View {
     @ViewBuilder
     private func aiPage(pal: ThemePalette) -> some View {
         let aiConflict = HotkeyHelper.checkConflict(draft.aiQuickHotkey, otherHotkey: draft.globalHotkey)
-        settingsCard(title: "Google Gemini API", subtitle: "密钥安全保存在 macOS 钥匙串 (Keychain)，对话历史本地存储", pal: pal) {
+        settingsCard(title: "Google Gemini API", subtitle: "密钥经 AES-GCM 加密保存在应用私有目录 (0600 权限)，版本更新免系统密码弹窗", pal: pal) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Gemini API Key")
                         .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
                         .foregroundColor(Color(hex: pal.text))
                     Spacer()
+                    if draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("从旧钥匙串导入") {
+                            let imported = KeychainHelper.importFromLegacyKeychain()
+                            if !imported.isEmpty {
+                                draft.aiApiKey = imported
+                                draft.aiTestStatus = "已从旧钥匙串导入，点击「保存设置」即可免密使用"
+                            } else {
+                                draft.aiTestStatus = "未在旧钥匙串中找到已保存的 API Key"
+                            }
+                        }
+                        .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                    }
                     Button(draft.aiTesting ? "测试中..." : "测试连接") {
                         let key = draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
                         let base = draft.aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -751,10 +763,13 @@ struct HelpDialogView: View {
                     helpGroup("6. AI 助手与富媒体渲染", [
                         ("主窗口发送 / 换行", "↩ 发送 / ⇧↩ 或 ⌥↩ 换行"),
                         ("Quick Chat 浮窗发送 / 关闭", "↩ 发送 / Esc 关闭"),
-                        ("粘贴剪贴板图片或文件作为附件", "⌘V（或拖拽 / +工作区文件）"),
+                        ("添加图片或文件附件", "⌘V 粘贴 / 拖放至会话任意区域 / +工作区文件"),
+                        ("管理大量已选附件", "+工作区文件 → 已附加(N) / 清空或筛选移除"),
+                        ("长会话快捷导航与首尾直达", "左侧提问圆点轨道（悬停预览/按天折叠）· 右下角顶/底跳转"),
                         ("切换模型 / 思考深度 / 联网搜索", "顶部模型下拉 / 低·中·高 / 联网开关"),
                         ("猜你想问续问建议", "点击填入编辑（非默认时追加），⌘点击直接发送"),
-                        ("富媒体 Markdown", "支持 KaTeX 公式、Mermaid 图表、语法高亮、Callout、脚注与 YouTube/B站浮窗")
+                        ("API Key 安全存储", "本地 AES-GCM 加密存储（免系统钥匙串反复弹窗）"),
+                        ("富媒体 Markdown", "KaTeX 公式、Mermaid 图表（支持放大窗口）、语法高亮、Callout、脚注与视频浮窗")
                     ], pal: pal)
                 }
             }

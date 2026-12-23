@@ -320,7 +320,54 @@ struct MarkdownTextView: View {
         return widths
     }
 
+    private final class CachedProseBox: NSObject {
+        let key: String
+        let attributed: AttributedString
+
+        init(key: String, attributed: AttributedString) {
+            self.key = key
+            self.attributed = attributed
+        }
+    }
+
+    private static let proseCache: NSCache<NSString, CachedProseBox> = {
+        let c = NSCache<NSString, CachedProseBox>()
+        c.countLimit = 400
+        return c
+    }()
+
+    private func proseCacheKey(_ blocks: [MarkdownBlock]) -> String {
+        var parts: [String] = []
+        parts.reserveCapacity(blocks.count + 4)
+        parts.append("\(palette.isDark ? 1 : 0)|\(palette.text)|\(palette.accent)|\(textColorHex ?? "")|\(fontSize)")
+        for block in blocks {
+            switch block {
+            case .heading(_, let level, let content):
+                parts.append("h\(level):\(content)")
+            case .paragraph(_, let content):
+                parts.append("p:\(content)")
+            case .taskItem(_, let checked, let content, let indent):
+                parts.append("t\(checked ? 1 : 0)_\(indent):\(content)")
+            case .listItem(_, let marker, let content, let indent):
+                parts.append("l\(marker)_\(indent):\(content)")
+            case .quote(_, let lines):
+                parts.append("q:\(lines.joined(separator: "\n"))")
+            case .divider:
+                parts.append("d")
+            case .code, .mathBlock, .callout, .details, .table, .image, .media:
+                break
+            }
+        }
+        return parts.joined(separator: "\u{1F}")
+    }
+
     private func buildProseAttributedString(_ blocks: [MarkdownBlock], baseColor: Color) -> AttributedString {
+        let fullKey = proseCacheKey(blocks)
+        let cacheKey = "\(fullKey.count)|\(fullKey.hashValue)" as NSString
+        if let cached = Self.proseCache.object(forKey: cacheKey), cached.key == fullKey {
+            return cached.attributed
+        }
+
         var combined = AttributedString()
         for (idx, block) in blocks.enumerated() {
             if idx > 0 {
@@ -422,6 +469,7 @@ struct MarkdownTextView: View {
                 break
             }
         }
+        Self.proseCache.setObject(CachedProseBox(key: fullKey, attributed: combined), forKey: cacheKey)
         return combined
     }
 

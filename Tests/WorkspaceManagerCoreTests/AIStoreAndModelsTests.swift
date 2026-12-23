@@ -104,5 +104,20 @@ enum AIStoreAndModelsTests {
             "user custom draft appends on newline"
         )
         print("  [PASS] follow_up_input_helper")
+
+        // 5. Encrypted local API key storage (0600 permissions, zero Keychain prompt)
+        try withTempDir { tmp in
+            expectEqual(KeychainHelper.loadAPIKey(storageDir: tmp), "", "initial API key is empty")
+            expectEqual(KeychainHelper.saveAPIKey("AIzaTestKey_123456", storageDir: tmp), true, "saveAPIKey succeeds")
+            expectEqual(KeychainHelper.loadAPIKey(storageDir: tmp), "AIzaTestKey_123456", "loadAPIKey decrypts saved key")
+            let attrs = try FileManager.default.attributesOfItem(atPath: tmp.appendingPathComponent(".api_key.enc").path)
+            let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+            expectEqual(perms, 0o600, "encrypted key file has 0600 permissions")
+            expectEqual(KeychainHelper.saveAPIKey("AIzaUpdated_999", storageDir: tmp), true, "overwrite API key succeeds")
+            expectEqual(KeychainHelper.loadAPIKey(storageDir: tmp), "AIzaUpdated_999", "loadAPIKey returns updated key")
+            expectEqual(KeychainHelper.saveAPIKey("   ", storageDir: tmp), true, "empty key deletes stored file")
+            expectEqual(KeychainHelper.loadAPIKey(storageDir: tmp), "", "deleted API key loads empty")
+        }
+        print("  [PASS] encrypted_api_key_storage")
     }
 }

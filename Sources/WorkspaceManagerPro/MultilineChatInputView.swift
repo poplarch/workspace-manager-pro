@@ -245,7 +245,7 @@ final class ChatInputNSTextView: NSTextView {
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(paste(_:)),
            coordinator?.parent.onPasteFiles != nil,
-           Self.extractAttachmentPathsFromPasteboard(dryRunCheckOnly: true) != nil {
+           Self.extractAttachmentPaths(from: .general, dryRunCheckOnly: true) != nil {
             return true
         }
         return super.validateUserInterfaceItem(item)
@@ -253,7 +253,7 @@ final class ChatInputNSTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         if let onPasteFiles = coordinator?.parent.onPasteFiles,
-           let paths = Self.extractAttachmentPathsFromPasteboard(dryRunCheckOnly: false),
+           let paths = Self.extractAttachmentPaths(from: .general, dryRunCheckOnly: false),
            !paths.isEmpty {
             onPasteFiles(paths)
             return
@@ -261,8 +261,43 @@ final class ChatInputNSTextView: NSTextView {
         super.paste(sender)
     }
 
-    private static func extractAttachmentPathsFromPasteboard(dryRunCheckOnly: Bool) -> [String]? {
-        let pb = NSPasteboard.general
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if coordinator?.parent.onPasteFiles != nil,
+           Self.extractAttachmentPaths(from: sender.draggingPasteboard, dryRunCheckOnly: true) != nil {
+            return .copy
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if coordinator?.parent.onPasteFiles != nil,
+           Self.extractAttachmentPaths(from: sender.draggingPasteboard, dryRunCheckOnly: true) != nil {
+            return .copy
+        }
+        return super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if coordinator?.parent.onPasteFiles != nil,
+           Self.extractAttachmentPaths(from: sender.draggingPasteboard, dryRunCheckOnly: true) != nil {
+            return true
+        }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let onPasteFiles = coordinator?.parent.onPasteFiles,
+           let paths = Self.extractAttachmentPaths(from: sender.draggingPasteboard, dryRunCheckOnly: false),
+           !paths.isEmpty {
+            DispatchQueue.main.async {
+                onPasteFiles(paths)
+            }
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+
+    private static func extractAttachmentPaths(from pb: NSPasteboard, dryRunCheckOnly: Bool) -> [String]? {
 
         // 1. File URLs copied from Finder or other apps
         if let urls = pb.readObjects(

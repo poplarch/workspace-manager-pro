@@ -8,12 +8,27 @@ private final class AIAssistantLocalState: ObservableObject {
     @Published var showModelPopover: Bool = false
     @Published var modelSearchText: String = ""
     @Published var wsPickerSearch: String = ""
+    @Published var wsPickerSource: String = "__ALL__"
     @Published var isDropTargeted: Bool = false
     @Published var dragStartWidth: CGFloat? = nil
     @Published var wideReadingMode: Bool = false
     @Published var autoScrollEnabled: Bool = false
     @Published var composerHeight: CGFloat = 24
     @Published var sessionSearchText: String = ""
+    @Published var activeQuestionIndex: Int? = nil
+    @Published var hoveredQuestionIndex: Int? = nil
+    @Published var hoveredGroupId: String? = nil
+    @Published var isAtTop: Bool = true
+    @Published var isAtBottom: Bool = true
+    @Published var showJumpControls: Bool = false
+    @Published var isHoveringJumpButtons: Bool = false
+    @Published var hoveredJumpButton: String? = nil
+    var jumpHideWorkItem: DispatchWorkItem? = nil
+    var groupHoverHideWorkItem: DispatchWorkItem? = nil
+    var questionMinYById: [UUID: CGFloat] = [:]
+    var lastProgrammaticJumpAt: TimeInterval = 0
+    var pendingBottomAnchorSessionId: UUID? = nil
+    var pendingAnchorExpireWorkItem: DispatchWorkItem? = nil
     var lastRenderedSessionId: UUID? = nil
     var lastMessageCount: Int = 0
     var scrollOffsetBySession: [UUID: (y: CGFloat, atBottom: Bool)] = [:]
@@ -435,16 +450,32 @@ struct AIAssistantView: View {
 
             // Message Stream
             ScrollViewReader { proxy in
-                ZStack(alignment: .bottomTrailing) {
+                let questionTurns = buildQuestionTurns(from: session)
+                let railEntries = buildQuestionRailEntries(from: questionTurns)
+                ZStack {
                     ScrollView(.vertical, showsIndicators: true) {
                         HStack(spacing: 0) {
                             Spacer(minLength: 0)
                             VStack(alignment: .leading, spacing: 14) {
+                                Color.clear.frame(height: 1).id("AI_TOP")
+
                                 if let s = session, !s.messages.isEmpty {
                                     let lastId = s.messages.last?.id
                                     ForEach(s.messages) { msg in
                                         messageRow(msg, isLastMessage: msg.id == lastId, pal: pal)
                                             .id(msg.id)
+                                            .background(
+                                                Group {
+                                                    if msg.role == .user {
+                                                        GeometryReader { geo in
+                                                            Color.clear.preference(
+                                                                key: QuestionOffsetsPreferenceKey.self,
+                                                                value: [msg.id: geo.frame(in: .named("AI_CHAT_VSTACK")).minY]
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            )
                                     }
                                 } else {
                                     emptyChatPlaceholder(pal: pal)
@@ -467,84 +498,207 @@ struct AIAssistantView: View {
                                 }
                                 Color.clear.frame(height: 1).id("AI_BOTTOM")
                             }
+                            .coordinateSpace(name: "AI_CHAT_VSTACK")
+                            .onPreferenceChange(QuestionOffsetsPreferenceKey.self) { offsets in
+                                local.questionMinYById = offsets
+                            }
                             .frame(maxWidth: local.wideReadingMode ? .infinity : 700, alignment: .leading)
                             Spacer(minLength: 0)
                         }
-                        .padding(16)
+                        .padding(.leading, questionTurns.count >= 2 ? 32 : 16)
+                        .padding(.trailing, 16)
+                        .padding(.vertical, 16)
                         .background(
                             ScrollPositionBridge(
                                 onAttachScrollView: { sv in
                                     local.activeScrollView = sv
                                 },
                                 onScrollChanged: { y, atBottom in
+                                    let atTop = y <= 24
+                                    if local.isAtTop != atTop { local.isAtTop = atTop }
+                                    if local.isAtBottom != atBottom { local.isAtBottom = atBottom }
                                     guard !local.isRestoringScroll else { return }
+                                    triggerJumpControlsAutoHide()
+                                    syncActiveQuestionOnScroll(
+                                        scrollY: y,
+                                        atBottom: atBottom,
+                                        turns: questionTurns
+                                    )
                                     if let sid = local.lastRenderedSessionId ?? ai.activeSessionId {
                                         local.scrollOffsetBySession[sid] = (y, atBottom)
                                     }
                                 },
                                 onScrollUp: {
+                                    local.pendingBottomAnchorSessionId = nil
+                                    local.pendingAnchorExpireWorkItem?.cancel()
                                     if ai.isStreaming && local.autoScrollEnabled {
                                         local.autoScrollEnabled = false
+                                    }
+                                },
+                                onDocumentHeightChanged: {
+                                    if let sid = ai.activeSessionId,
+                                       local.pendingBottomAnchorSessionId == sid {
+                                        DispatchQueue.main.async {
+                                            guard ai.activeSessionId == sid,
+                                                  local.pendingBottomAnchorSessionId == sid else { return }
+                                            proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
+                                        }
                                     }
                                 }
                             )
                         )
                     }
 
-                    if let s = session, s.messages.count >= 2 {
-                        Button {
-                            local.autoScrollEnabled = true
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
+                    // Left-edge Question Minimap Rail + Hover Preview Card
+                    if questionTurns.count >= 2 {
+                        HStack(alignment: .center, spacing: 8) {
+                            questionMinimapRail(turns: questionTurns, entries: railEntries, proxy: proxy, pal: pal)
+                            if let hoveredIdx = local.hoveredQuestionIndex,
+                               hoveredIdx >= 0, hoveredIdx < questionTurns.count {
+                                questionPreviewCard(
+                                    turn: questionTurns[hoveredIdx],
+                                    total: questionTurns.count,
+                                    pal: pal
+                                )
+                                .transition(.opacity)
+                            } else if let gid = local.hoveredGroupId,
+                                      let group = railEntries.compactMap({ entry -> QuestionGroupItem? in
+                                          if case .group(let g) = entry, g.id == gid { return g }
+                                          return nil
+                                      }).first {
+                                questionGroupPreviewCard(
+                                    group: group,
+                                    proxy: proxy,
+                                    pal: pal
+                                )
+                                .transition(.opacity)
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.down.circle.fill")
-                                    .font(.system(size: 12))
-                                if ai.isStreaming && !local.autoScrollEnabled {
-                                    Text("恢复跟随")
-                                        .font(.system(size: 11, weight: .medium))
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.leading, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    }
+
+                    // Bottom-trailing Auto-Hiding Jump Buttons (non-intrusive)
+                    if let s = session, s.messages.count >= 2 {
+                        let showTopBtn = !local.isAtTop && (local.showJumpControls || local.isHoveringJumpButtons)
+                        let needsResumeFollow = ai.isStreaming && !local.autoScrollEnabled
+                        let showBottomBtn = (!local.isAtBottom && (local.showJumpControls || local.isHoveringJumpButtons)) || needsResumeFollow
+
+                        if showTopBtn || showBottomBtn {
+                            VStack(alignment: .trailing, spacing: 8) {
+                                if showTopBtn {
+                                    HStack(spacing: 6) {
+                                        if local.hoveredJumpButton == "top" {
+                                            Text("回到顶部")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundColor(Color(hex: pal.textStrong))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(Color(hex: pal.bgCard).opacity(0.96))
+                                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                                .cornerRadius(6)
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                                .allowsHitTesting(false)
+                                                .transition(.opacity)
+                                        }
+                                        Button {
+                                            local.autoScrollEnabled = false
+                                            local.pendingBottomAnchorSessionId = nil
+                                            local.pendingAnchorExpireWorkItem?.cancel()
+                                            withAnimation(.easeOut(duration: 0.2)) {
+                                                proxy.scrollTo("AI_TOP", anchor: .top)
+                                            }
+                                        } label: {
+                                            Image(systemName: "arrow.up.to.line")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(Color(hex: local.hoveredJumpButton == "top" ? pal.accentText : pal.textSec))
+                                                .frame(width: 28, height: 28)
+                                                .background(Color(hex: pal.bgCard).opacity(0.94))
+                                                .overlay(Circle().stroke(Color(hex: local.hoveredJumpButton == "top" ? pal.accent : pal.border), lineWidth: 1))
+                                                .clipShape(Circle())
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .onHover { hovering in
+                                            local.hoveredJumpButton = hovering ? "top" : (local.hoveredJumpButton == "top" ? nil : local.hoveredJumpButton)
+                                        }
+                                        .help("回到顶部")
+                                    }
+                                }
+
+                                if showBottomBtn {
+                                    HStack(spacing: 6) {
+                                        if local.hoveredJumpButton == "bottom" && !needsResumeFollow {
+                                            Text("回到底部")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundColor(Color(hex: pal.textStrong))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(Color(hex: pal.bgCard).opacity(0.96))
+                                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                                .cornerRadius(6)
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                                .allowsHitTesting(false)
+                                                .transition(.opacity)
+                                        }
+                                        Button {
+                                            local.autoScrollEnabled = true
+                                            withAnimation(.easeOut(duration: 0.2)) {
+                                                proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "arrow.down.to.line")
+                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                if needsResumeFollow {
+                                                    Text("恢复跟随")
+                                                        .font(.system(size: 11, weight: .medium))
+                                                }
+                                            }
+                                            .foregroundColor(Color(hex: (needsResumeFollow || local.hoveredJumpButton == "bottom") ? pal.accentText : pal.textSec))
+                                            .padding(.horizontal, needsResumeFollow ? 10 : 0)
+                                            .frame(minWidth: 28, minHeight: 28)
+                                            .background(Color(hex: pal.bgCard).opacity(0.94))
+                                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(hex: local.hoveredJumpButton == "bottom" ? pal.accent : pal.border), lineWidth: 1))
+                                            .cornerRadius(14)
+                                            .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .onHover { hovering in
+                                            local.hoveredJumpButton = hovering ? "bottom" : (local.hoveredJumpButton == "bottom" ? nil : local.hoveredJumpButton)
+                                        }
+                                        .help(needsResumeFollow ? "回到底部并恢复跟随生成" : "回到底部")
+                                    }
                                 }
                             }
-                            .foregroundColor(Color(hex: (ai.isStreaming && !local.autoScrollEnabled) ? pal.accentText : pal.textSec))
-                            .padding(.horizontal, (ai.isStreaming && !local.autoScrollEnabled) ? 10 : 7)
-                            .padding(.vertical, 6)
-                            .background(Color(hex: pal.bgCard).opacity(0.95))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(hex: pal.border), lineWidth: 1))
-                            .cornerRadius(14)
-                            .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                            .onHover { hovering in
+                                local.isHoveringJumpButtons = hovering
+                                if !hovering {
+                                    local.hoveredJumpButton = nil
+                                    triggerJumpControlsAutoHide()
+                                }
+                            }
+                            .padding(.trailing, 24)
+                            .padding(.bottom, 16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                            .transition(.opacity)
                         }
-                        .buttonStyle(.plain)
-                        .padding(14)
-                        .help("回到底部并跟随生成")
                     }
                 }
                 .onAppear {
                     local.lastRenderedSessionId = ai.activeSessionId
                     local.lastMessageCount = session?.messages.count ?? 0
+                    restoreOrScrollToBottom(sessionId: ai.activeSessionId, proxy: proxy)
                 }
                 .onChange(of: ai.activeSessionId) { newId in
                     local.lastRenderedSessionId = newId
                     local.lastMessageCount = ai.activeSession?.messages.count ?? 0
-                    guard let newId = newId else { return }
-                    local.isRestoringScroll = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                        if let saved = local.scrollOffsetBySession[newId], !saved.atBottom,
-                           let sv = local.activeScrollView,
-                           let docView = sv.documentView {
-                            local.autoScrollEnabled = false
-                            let maxY = max(0, docView.bounds.height - sv.contentView.bounds.height)
-                            let targetY = min(maxY, max(0, saved.y))
-                            sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
-                            sv.reflectScrolledClipView(sv.contentView)
-                        } else {
-                            local.autoScrollEnabled = false
-                            proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
-                        }
-                        DispatchQueue.main.async {
-                            local.isRestoringScroll = false
-                        }
-                    }
+                    local.activeQuestionIndex = nil
+                    local.hoveredQuestionIndex = nil
+                    local.hoveredGroupId = nil
+                    local.showJumpControls = false
+                    restoreOrScrollToBottom(sessionId: newId, proxy: proxy)
                 }
                 .onChange(of: session?.messages.last?.content) { _ in
                     if local.autoScrollEnabled {
@@ -584,6 +738,46 @@ struct AIAssistantView: View {
         .onDrop(of: [UTType.fileURL], isTargeted: $local.isDropTargeted) { providers in
             handleFileDrop(providers: providers)
             return true
+        }
+    }
+
+    private func restoreOrScrollToBottom(sessionId: UUID?, proxy: ScrollViewProxy) {
+        guard let sid = sessionId else { return }
+        local.isRestoringScroll = true
+        local.pendingAnchorExpireWorkItem?.cancel()
+        let saved = local.scrollOffsetBySession[sid]
+        let shouldAnchorBottom = (saved == nil || saved?.atBottom == true)
+        local.pendingBottomAnchorSessionId = shouldAnchorBottom ? sid : nil
+
+        if shouldAnchorBottom {
+            local.autoScrollEnabled = false
+            proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
+            let expireWork = DispatchWorkItem { [weak local] in
+                if local?.pendingBottomAnchorSessionId == sid {
+                    local?.pendingBottomAnchorSessionId = nil
+                }
+            }
+            local.pendingAnchorExpireWorkItem = expireWork
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: expireWork)
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            if let saved = local.scrollOffsetBySession[sid], !saved.atBottom,
+               local.pendingBottomAnchorSessionId != sid,
+               let sv = local.activeScrollView,
+               let docView = sv.documentView {
+                local.autoScrollEnabled = false
+                let maxY = max(0, docView.bounds.height - sv.contentView.bounds.height)
+                let targetY = min(maxY, max(0, saved.y))
+                sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+                sv.reflectScrolledClipView(sv.contentView)
+            } else if local.pendingBottomAnchorSessionId == sid {
+                local.autoScrollEnabled = false
+                proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
+            }
+            DispatchQueue.main.async {
+                local.isRestoringScroll = false
+            }
         }
     }
 
@@ -861,6 +1055,30 @@ struct AIAssistantView: View {
     private func composerArea(session: AIChatSession?, pal: ThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let s = session, !s.pendingAttachments.isEmpty {
+                if s.pendingAttachments.count >= 2 {
+                    HStack(spacing: 8) {
+                        Label("待发送附件 (\(s.pendingAttachments.count))", systemImage: "paperclip")
+                            .font(.system(size: max(11, state.fontSize - 2.5), weight: .medium))
+                            .foregroundColor(Color(hex: pal.textSec))
+                        Spacer()
+                        if s.pendingAttachments.count >= 3 {
+                            Button("筛选移除") {
+                                local.wsPickerSearch = ""
+                                local.wsPickerSource = "__ATTACHED__"
+                                local.showWorkspacePicker = true
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: max(11, state.fontSize - 2.5), weight: .medium))
+                            .foregroundColor(Color(hex: pal.accentText))
+                        }
+                        Button("清空附件") {
+                            ai.clearPendingAttachments()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: max(11, state.fontSize - 2.5), weight: .medium))
+                        .foregroundColor(Color(hex: pal.danger))
+                    }
+                }
                 FlowWrapChips(attachments: s.pendingAttachments, pal: pal, fontSize: state.fontSize, removable: true) { att in
                     ai.removeAttachment(att.id)
                 }
@@ -870,6 +1088,7 @@ struct AIAssistantView: View {
             HStack(spacing: 6) {
                 Button {
                     local.wsPickerSearch = ""
+                    local.wsPickerSource = state.selectedWorkspaceName.isEmpty ? "__ALL__" : state.selectedWorkspaceName
                     local.showWorkspacePicker.toggle()
                 } label: {
                     HStack(spacing: 4) {
@@ -887,7 +1106,7 @@ struct AIAssistantView: View {
                 .popover(isPresented: $local.showWorkspacePicker, arrowEdge: .top) {
                     workspaceFilePickerPopover(pal: pal)
                 }
-                .help("从当前工作区快速追加文件到对话")
+                .help("从任意工作区或本地快速追加文件到对话")
 
                 let actions = contextualQuickActions(for: session)
                 ForEach(actions) { action in
@@ -1171,73 +1390,267 @@ struct AIAssistantView: View {
 
     @ViewBuilder
     private func workspaceFilePickerPopover(pal: ThemePalette) -> some View {
-        let entries = state.wsEntries.filter { entry in
-            let q = local.wsPickerSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-            if q.isEmpty { return true }
-            return entry.matches(query: q)
-        }
-        let attachedSet = Set(ai.activeSession?.pendingAttachments.map { $0.path } ?? [])
+        let pending = ai.activeSession?.pendingAttachments ?? []
+        let attachedSet = Set(pending.map(\.path))
+        let isAllMode = local.wsPickerSource == "__ALL__"
+        let isAttachedMode = local.wsPickerSource == "__ATTACHED__"
+        let q = local.wsPickerSearch.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        VStack(alignment: .leading, spacing: 8) {
-            Text("从工作区「\(state.selectedWorkspaceName)」快速追加")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color(hex: pal.textStrong))
+        let entries: [FileEntry] = {
+            if isAttachedMode {
+                let allAttached = pending.map { FileEntry.fromPath($0.path, note: state.repo.getNote(for: $0.path)) }
+                guard !q.isEmpty else { return allAttached }
+                return allAttached.filter { $0.matches(query: q) }
+            }
+            return state.workspacePickerEntries(
+                sourceWorkspace: isAllMode ? nil : local.wsPickerSource,
+                query: q
+            )
+        }()
+        let unattachedPaths = entries.map(\.path).filter { !attachedSet.contains($0) }
+        let listHeight = min(352, max(176, CGFloat(entries.count) * 44 + 8))
 
-            TextField("过滤文件名 / 拼音...", text: $local.wsPickerSearch)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("从工作区添加文件")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color(hex: pal.textStrong))
+                Spacer()
+                if !pending.isEmpty {
+                    Text("已附加 \(pending.count) 项")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color(hex: pal.textSec))
+                    Button("清空已选") {
+                        ai.clearPendingAttachments()
+                        if isAttachedMode {
+                            local.wsPickerSource = state.selectedWorkspaceName.isEmpty ? "__ALL__" : state.selectedWorkspaceName
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(Color(hex: pal.danger))
+                }
+            }
+
+            // Workspace selector: quick pills + scrollable Menu when there are many workspaces
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        wsPickerTabPill(id: "__ALL__", title: "全部工作区", pal: pal)
+                        if !pending.isEmpty {
+                            wsPickerTabPill(id: "__ATTACHED__", title: "已附加 (\(pending.count))", pal: pal)
+                        }
+                        let inlineLimit = state.workspaces.count > 4 ? 3 : state.workspaces.count
+                        ForEach(Array(state.workspaces.prefix(inlineLimit))) { ws in
+                            wsPickerTabPill(id: ws.name, title: ws.name, pal: pal)
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+
+                if state.workspaces.count > 4 {
+                    Menu {
+                        ForEach(state.workspaces) { ws in
+                            Button {
+                                local.wsPickerSource = ws.name
+                            } label: {
+                                if local.wsPickerSource == ws.name {
+                                    Label(ws.name, systemImage: "checkmark")
+                                } else if ws.isPinned {
+                                    Label(ws.name, systemImage: "pin")
+                                } else {
+                                    Text(ws.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("更多(\(state.workspaces.count))")
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Color(hex: pal.textSec))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                        .cornerRadius(6)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+            }
+
+            TextField("过滤文件名 / 工作区 / 拼音 / ext:pdf...", text: $local.wsPickerSearch)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
-                .padding(.horizontal, 8)
-                .frame(height: 28)
+                .padding(.horizontal, 9)
+                .frame(height: 30)
                 .background(Color(hex: pal.bgElevated))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
 
             if entries.isEmpty {
-                Text("暂无可选文件")
-                    .font(.system(size: 12))
-                    .foregroundColor(Color(hex: pal.textSec))
-                    .padding(.vertical, 12)
+                VStack(spacing: 6) {
+                    Image(systemName: isAttachedMode ? "paperclip" : "doc.text.magnifyingglass")
+                        .font(.system(size: 20))
+                        .foregroundColor(Color(hex: pal.textMuted))
+                    Text(isAttachedMode ? "暂无匹配的已附加文件" : "暂无可选文件")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(hex: pal.textSec))
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 150)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(entries) { entry in
-                            let already = attachedSet.contains(entry.path)
-                            HStack(spacing: 6) {
-                                Image(systemName: already ? "checkmark.circle.fill" : "plus.circle")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Color(hex: already ? pal.accent : pal.icon))
-                                Text(entry.name)
-                                    .font(.system(size: 12.5))
-                                    .foregroundColor(Color(hex: pal.text))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer()
-                                Text(entry.sizeStr)
-                                    .font(.system(size: 11).monospacedDigit())
-                                    .foregroundColor(Color(hex: pal.textMuted))
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(already ? Color(hex: pal.accentTint).opacity(0.6) : Color.clear)
-                            .cornerRadius(5)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if already {
-                                    if let att = ai.activeSession?.pendingAttachments.first(where: { $0.path == entry.path }) {
-                                        ai.removeAttachment(att.id)
-                                    }
-                                } else {
-                                    ai.appendAttachments([entry.path])
-                                }
-                            }
+                            wsPickerFileRow(
+                                entry: entry,
+                                isAllMode: isAllMode,
+                                alreadyAttached: attachedSet.contains(entry.path),
+                                pending: pending,
+                                pal: pal
+                            )
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 240)
+                .frame(height: listHeight)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                if !isAttachedMode {
+                    Button("追加全部 (\(unattachedPaths.count))") {
+                        ai.appendAttachments(unattachedPaths)
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 11.5))
+                    .disabled(unattachedPaths.isEmpty)
+                } else {
+                    Button("移除当前筛选 (\(entries.count))") {
+                        let removeSet = Set(entries.map(\.path))
+                        for att in pending where removeSet.contains(att.path) {
+                            ai.removeAttachment(att.id)
+                        }
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 11.5))
+                    .disabled(entries.isEmpty)
+                }
+
+                Spacer()
+
+                Button("从访达选择...") {
+                    local.showWorkspacePicker = false
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = true
+                    panel.allowsMultipleSelection = true
+                    panel.prompt = "添加到对话"
+                    if panel.runModal() == .OK {
+                        ai.appendAttachments(panel.urls.map(\.path))
+                    }
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 11.5))
             }
         }
-        .padding(12)
-        .frame(width: 340)
+        .padding(14)
+        .frame(width: 460)
         .background(Color(hex: pal.bgCard))
+    }
+
+    @ViewBuilder
+    private func wsPickerFileRow(
+        entry: FileEntry,
+        isAllMode: Bool,
+        alreadyAttached: Bool,
+        pending: [AIAttachment],
+        pal: ThemePalette
+    ) -> some View {
+        let parentName = ((entry.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        HStack(spacing: 8) {
+            Image(systemName: alreadyAttached ? "checkmark.circle.fill" : "plus.circle")
+                .font(.system(size: 13))
+                .foregroundColor(Color(hex: alreadyAttached ? pal.accent : pal.icon))
+            Image(nsImage: AttachmentThumbnailHelper.fileIcon(for: entry.path))
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(Color(hex: pal.textStrong))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 6) {
+                    if isAllMode && !entry.sourceWorkspace.isEmpty {
+                        Text(entry.sourceWorkspace)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(Color(hex: pal.accentText))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color(hex: pal.accentTint))
+                            .cornerRadius(3)
+                    } else if !parentName.isEmpty {
+                        Text(parentName)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Color(hex: pal.textMuted))
+                            .lineLimit(1)
+                    }
+                    if !entry.note.isEmpty {
+                        Text("· \(entry.note)")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Color(hex: pal.textSec))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(entry.sizeStr)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundColor(Color(hex: pal.textSec))
+                if !entry.timeStr.isEmpty {
+                    Text(String(entry.timeStr.prefix(10)))
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundColor(Color(hex: pal.textMuted))
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(alreadyAttached ? Color(hex: pal.accentTint).opacity(0.6) : Color.clear)
+        .cornerRadius(6)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if alreadyAttached {
+                if let att = pending.first(where: { $0.path == entry.path }) {
+                    ai.removeAttachment(att.id)
+                }
+            } else {
+                ai.appendAttachments([entry.path])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func wsPickerTabPill(id: String, title: String, pal: ThemePalette) -> some View {
+        let active = local.wsPickerSource == id
+        Button(title) {
+            local.wsPickerSource = id
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+        .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Color(hex: active ? pal.accentTint : pal.bgElevated))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(Color(hex: active ? pal.accent : pal.borderLight).opacity(active ? 0.5 : 1), lineWidth: 1)
+        )
+        .cornerRadius(6)
     }
 
     private func handleFileDrop(providers: [NSItemProvider]) {
@@ -1276,22 +1689,470 @@ struct AIAssistantView: View {
             .cornerRadius(4)
     }
 
+    private struct QuestionTurnItem: Identifiable {
+        let id: UUID
+        let index: Int
+        let question: String
+        let answerSnippet: String
+        let timestamp: TimeInterval
+    }
+
+    private struct QuestionGroupItem: Identifiable {
+        let id: String
+        let title: String
+        let timeRange: String
+        let turns: [QuestionTurnItem]
+    }
+
+    private enum QuestionRailEntry: Identifiable {
+        case group(QuestionGroupItem)
+        case dot(QuestionTurnItem)
+
+        var id: String {
+            switch self {
+            case .group(let g): return "grp-\(g.id)"
+            case .dot(let t): return "dot-\(t.id.uuidString)"
+            }
+        }
+    }
+
+    private static func plainTextSummary(from raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+
+        // Replace fenced code blocks with a concise marker
+        text = text.replacingOccurrences(
+            of: "```[\\s\\S]*?```",
+            with: " [代码] ",
+            options: .regularExpression
+        )
+        // Images ![alt](url) -> alt or [图片]
+        text = text.replacingOccurrences(
+            of: "!\\[([^\\]]*)\\]\\([^)]+\\)",
+            with: "$1",
+            options: .regularExpression
+        )
+        // Markdown links [label](url) -> label
+        text = text.replacingOccurrences(
+            of: "\\[([^\\]]+)\\]\\([^)]+\\)",
+            with: "$1",
+            options: .regularExpression
+        )
+
+        let lines = text.components(separatedBy: .newlines).map { line -> String in
+            var s = line.trimmingCharacters(in: .whitespaces)
+            // Strip heading markers (### ), blockquote (> ), task/list prefixes
+            s = s.replacingOccurrences(
+                of: "^(#{1,6}\\s+|>{1,3}\\s*|[-*+]\\s+\\[[ xX]\\]\\s+|[-*+]\\s+|\\d+\\.\\s+)",
+                with: "",
+                options: .regularExpression
+            )
+            return s
+        }
+
+        text = lines.filter { !$0.isEmpty }.joined(separator: " ")
+        // Strip inline emphasis, strikethrough, and inline code backticks
+        text = text.replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "~~", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: "\\*([^*]+)\\*", with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text
+    }
+
+    private func triggerJumpControlsAutoHide() {
+        local.jumpHideWorkItem?.cancel()
+        if !local.showJumpControls {
+            local.showJumpControls = true
+        }
+        let work = DispatchWorkItem { [weak local] in
+            guard let local = local, !local.isHoveringJumpButtons else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                local.showJumpControls = false
+            }
+        }
+        local.jumpHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+    }
+
+    private func scheduleGroupHoverClear(groupId: String) {
+        local.groupHoverHideWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak local] in
+            guard let local = local else { return }
+            if local.hoveredGroupId == groupId {
+                local.hoveredGroupId = nil
+            }
+        }
+        local.groupHoverHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
+    }
+
+    private func buildQuestionTurns(from session: AIChatSession?) -> [QuestionTurnItem] {
+        guard let messages = session?.messages, !messages.isEmpty else { return [] }
+        var result: [QuestionTurnItem] = []
+        for (idx, msg) in messages.enumerated() where msg.role == .user {
+            let qText = Self.plainTextSummary(from: msg.content)
+            var snippet = ""
+            if idx + 1 < messages.count, messages[idx + 1].role == .assistant {
+                snippet = Self.plainTextSummary(from: messages[idx + 1].content)
+            }
+            result.append(QuestionTurnItem(
+                id: msg.id,
+                index: result.count,
+                question: qText.isEmpty ? "（附件提问）" : qText,
+                answerSnippet: snippet,
+                timestamp: msg.timestamp
+            ))
+        }
+        return result
+    }
+
+    private static let groupDayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "M月d日 EEEE"
+        return fmt
+    }()
+
+    private func buildQuestionRailEntries(from turns: [QuestionTurnItem]) -> [QuestionRailEntry] {
+        guard turns.count > 10 else {
+            return turns.map { .dot($0) }
+        }
+        let recentKeepCount = 8
+        let splitIndex = max(0, turns.count - recentKeepCount)
+        let olderTurns = Array(turns[..<splitIndex])
+        let recentTurns = Array(turns[splitIndex...])
+
+        let cal = Calendar.current
+        var entries: [QuestionRailEntry] = []
+
+        // Group older turns by calendar day so multi-day sessions collapse cleanly
+        var currentDayStart: Date? = nil
+        var bucket: [QuestionTurnItem] = []
+
+        func flushBucket() {
+            guard !bucket.isEmpty else { return }
+            if bucket.count == 1 {
+                entries.append(.dot(bucket[0]))
+            } else {
+                let firstTs = bucket.first!.timestamp
+                let lastTs = bucket.last!.timestamp
+                let firstDate = Date(timeIntervalSince1970: firstTs)
+                let lastDate = Date(timeIntervalSince1970: lastTs)
+                let dayTitle = Self.groupDayFormatter.string(from: firstDate)
+                let t1 = Self.todayTimeFormatter.string(from: firstDate)
+                let t2 = Self.todayTimeFormatter.string(from: lastDate)
+                let rangeText = t1 == t2 ? t1 : "\(t1) – \(t2)"
+                entries.append(.group(QuestionGroupItem(
+                    id: "\(bucket.first!.index)-\(bucket.last!.index)",
+                    title: dayTitle,
+                    timeRange: rangeText,
+                    turns: bucket
+                )))
+            }
+            bucket.removeAll(keepingCapacity: true)
+        }
+
+        for turn in olderTurns {
+            let dayStart = cal.startOfDay(for: Date(timeIntervalSince1970: turn.timestamp))
+            if currentDayStart == nil || currentDayStart == dayStart {
+                currentDayStart = dayStart
+                bucket.append(turn)
+            } else {
+                flushBucket()
+                currentDayStart = dayStart
+                bucket.append(turn)
+            }
+        }
+        flushBucket()
+
+        for turn in recentTurns {
+            entries.append(.dot(turn))
+        }
+        return entries
+    }
+
+    private func jumpToQuestion(_ turn: QuestionTurnItem, proxy: ScrollViewProxy) {
+        local.autoScrollEnabled = false
+        local.pendingBottomAnchorSessionId = nil
+        local.pendingAnchorExpireWorkItem?.cancel()
+        local.activeQuestionIndex = turn.index
+        local.lastProgrammaticJumpAt = Date().timeIntervalSince1970
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo(turn.id, anchor: .top)
+        }
+    }
+
+    private func syncActiveQuestionOnScroll(scrollY: CGFloat, atBottom: Bool, turns: [QuestionTurnItem]) {
+        guard !turns.isEmpty else { return }
+        // Avoid fighting with a recent explicit dot/stepper click animation
+        if Date().timeIntervalSince1970 - local.lastProgrammaticJumpAt < 0.35 {
+            return
+        }
+        let nextIndex: Int
+        if atBottom {
+            nextIndex = turns.count - 1
+        } else {
+            let refY = scrollY + 100
+            var matched = 0
+            for turn in turns {
+                if let minY = local.questionMinYById[turn.id], (minY + 16) <= refY {
+                    matched = turn.index
+                }
+            }
+            nextIndex = matched
+        }
+        if local.activeQuestionIndex != nextIndex {
+            local.activeQuestionIndex = nextIndex
+        }
+    }
+
+    @ViewBuilder
+    private func questionMinimapRail(
+        turns: [QuestionTurnItem],
+        entries: [QuestionRailEntry],
+        proxy: ScrollViewProxy,
+        pal: ThemePalette
+    ) -> some View {
+        let estimatedHeight = entries.reduce(CGFloat(0)) { sum, entry in
+            switch entry {
+            case .group: return sum + 26
+            case .dot: return sum + 12
+            }
+        }
+        let railListHeight = min(280, max(24, estimatedHeight))
+        VStack(spacing: 4) {
+            Button {
+                let current = local.activeQuestionIndex ?? (turns.count - 1)
+                let targetIdx = max(0, current - 1)
+                jumpToQuestion(turns[targetIdx], proxy: proxy)
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(Color(hex: pal.textMuted))
+                    .frame(width: 18, height: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("上一个提问")
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 2) {
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case .group(let group):
+                            let isGroupActive = group.turns.contains { $0.index == local.activeQuestionIndex }
+                            let isGroupHovered = local.hoveredGroupId == group.id
+                            Button {
+                                if let first = group.turns.first {
+                                    jumpToQuestion(first, proxy: proxy)
+                                }
+                            } label: {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(
+                                        isGroupActive
+                                            ? Color(hex: pal.textStrong)
+                                            : (isGroupHovered ? Color(hex: pal.accent) : Color(hex: pal.textMuted).opacity(0.42))
+                                    )
+                                    .frame(width: isGroupHovered ? 7 : 6, height: 20)
+                                    .frame(width: 18, height: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                if hovering {
+                                    local.groupHoverHideWorkItem?.cancel()
+                                    local.hoveredQuestionIndex = nil
+                                    local.hoveredGroupId = group.id
+                                } else {
+                                    scheduleGroupHoverClear(groupId: group.id)
+                                }
+                            }
+
+                        case .dot(let turn):
+                            let isActive = local.activeQuestionIndex == turn.index
+                            let isHovered = local.hoveredQuestionIndex == turn.index
+                            Button {
+                                jumpToQuestion(turn, proxy: proxy)
+                            } label: {
+                                Circle()
+                                    .fill(
+                                        isActive
+                                            ? Color(hex: pal.textStrong)
+                                            : (isHovered ? Color(hex: pal.accent) : Color(hex: pal.textMuted).opacity(0.45))
+                                    )
+                                    .frame(width: isActive ? 7 : (isHovered ? 6.5 : 5), height: isActive ? 7 : (isHovered ? 6.5 : 5))
+                                    .frame(width: 18, height: 10)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                if hovering {
+                                    local.groupHoverHideWorkItem?.cancel()
+                                    local.hoveredGroupId = nil
+                                    local.hoveredQuestionIndex = turn.index
+                                } else if local.hoveredQuestionIndex == turn.index {
+                                    local.hoveredQuestionIndex = nil
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(width: 18, height: railListHeight)
+
+            Button {
+                let current = local.activeQuestionIndex ?? -1
+                let targetIdx = min(turns.count - 1, current + 1)
+                jumpToQuestion(turns[targetIdx], proxy: proxy)
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(Color(hex: pal.textMuted))
+                    .frame(width: 18, height: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("下一个提问")
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 1)
+        .background(Color(hex: pal.bgCard).opacity(0.82))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+        .cornerRadius(10)
+        .shadow(color: Color.black.opacity(0.05), radius: 3, y: 1)
+    }
+
+    @ViewBuilder
+    private func questionGroupPreviewCard(
+        group: QuestionGroupItem,
+        proxy: ScrollViewProxy,
+        pal: ThemePalette
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(group.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color(hex: pal.textStrong))
+
+            Text("\(group.timeRange) · \(group.turns.count) 轮")
+                .font(.system(size: 11))
+                .foregroundColor(Color(hex: pal.textMuted))
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(group.turns) { turn in
+                        Button {
+                            jumpToQuestion(turn, proxy: proxy)
+                            local.hoveredGroupId = nil
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(Self.todayTimeFormatter.string(from: Date(timeIntervalSince1970: turn.timestamp)))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(Color(hex: pal.textMuted))
+                                    .frame(width: 36, alignment: .leading)
+                                Text(turn.question)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color(hex: local.activeQuestionIndex == turn.index ? pal.accentText : pal.text))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.vertical, 3)
+                            .padding(.horizontal, 5)
+                            .background(Color(hex: local.activeQuestionIndex == turn.index ? pal.accentTint : pal.bgCard).opacity(local.activeQuestionIndex == turn.index ? 0.7 : 0))
+                            .cornerRadius(5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(maxHeight: 220)
+        }
+        .padding(12)
+        .frame(width: 310, alignment: .leading)
+        .background(Color(hex: pal.bgCard))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.border), lineWidth: 1))
+        .cornerRadius(10)
+        .shadow(color: Color.black.opacity(0.12), radius: 10, y: 4)
+        .onHover { hovering in
+            if hovering {
+                local.groupHoverHideWorkItem?.cancel()
+            } else {
+                scheduleGroupHoverClear(groupId: group.id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func questionPreviewCard(turn: QuestionTurnItem, total: Int, pal: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(turn.question)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(Color(hex: pal.textStrong))
+                .lineLimit(2)
+
+            if !turn.answerSnippet.isEmpty {
+                Text(turn.answerSnippet)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Color(hex: pal.textSec))
+                    .lineLimit(2)
+            }
+
+            HStack {
+                Text("第 \(turn.index + 1) / \(total) 轮")
+                Spacer()
+                Text(Self.formatQuestionTimestamp(turn.timestamp))
+            }
+            .font(.system(size: 10.5))
+            .foregroundColor(Color(hex: pal.textMuted))
+        }
+        .padding(10)
+        .frame(width: 260, alignment: .leading)
+        .background(Color(hex: pal.bgCard))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.border), lineWidth: 1))
+        .cornerRadius(10)
+        .shadow(color: Color.black.opacity(0.12), radius: 10, y: 4)
+        .allowsHitTesting(false)
+    }
+
+    private static let questionTimestampFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy年M月d日 HH:mm"
+        return fmt
+    }()
+
+    private static func formatQuestionTimestamp(_ ts: TimeInterval) -> String {
+        questionTimestampFormatter.string(from: Date(timeIntervalSince1970: ts))
+    }
+
+    private static let todayTimeFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        return fmt
+    }()
+
+    private static let monthDayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MM-dd"
+        return fmt
+    }()
+
     private static func formatRelativeTime(_ ts: TimeInterval) -> String {
         let diff = Date().timeIntervalSince1970 - ts
         if diff < 60 { return "刚刚" }
         if diff < 3600 { return "\(Int(diff / 60))分前" }
         let cal = Calendar.current
         let date = Date(timeIntervalSince1970: ts)
-        let fmt = DateFormatter()
         if cal.isDateInToday(date) {
-            fmt.dateFormat = "HH:mm"
-            return fmt.string(from: date)
+            return todayTimeFormatter.string(from: date)
         }
         if cal.isDateInYesterday(date) {
             return "昨天"
         }
-        fmt.dateFormat = "MM-dd"
-        return fmt.string(from: date)
+        return monthDayFormatter.string(from: date)
     }
 }
 
@@ -1392,7 +2253,8 @@ struct FlowWrapChips: View {
                                         .font(.system(size: max(11, fontSize - 2), weight: .medium))
                                         .foregroundColor(Color(hex: att.exists ? pal.text : pal.danger))
                                         .lineLimit(1)
-                                        .frame(maxWidth: isImg ? 120 : 150, alignment: .leading)
+                                        .truncationMode(.middle)
+                                        .frame(maxWidth: isImg ? 130 : 175, alignment: .leading)
                                     Text(att.exists ? (att.isDirectory ? "文件夹" : att.sizeStr) : "文件不存在")
                                         .font(.system(size: 10))
                                         .foregroundColor(Color(hex: att.exists ? pal.textMuted : pal.danger))
@@ -1428,16 +2290,25 @@ struct FlowWrapChips: View {
     }
 }
 
+private struct QuestionOffsetsPreferenceKey: PreferenceKey {
+    static var defaultValue: [UUID: CGFloat] = [:]
+    static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 private struct ScrollPositionBridge: NSViewRepresentable {
     let onAttachScrollView: (NSScrollView) -> Void
     let onScrollChanged: (CGFloat, Bool) -> Void
     let onScrollUp: () -> Void
+    let onDocumentHeightChanged: () -> Void
 
     func makeNSView(context: Context) -> NSView {
         let view = ScrollDetectNSView()
         view.onAttachScrollView = onAttachScrollView
         view.onScrollChanged = onScrollChanged
         view.onScrollUp = onScrollUp
+        view.onDocumentHeightChanged = onDocumentHeightChanged
         return view
     }
 
@@ -1446,14 +2317,18 @@ private struct ScrollPositionBridge: NSViewRepresentable {
         v.onAttachScrollView = onAttachScrollView
         v.onScrollChanged = onScrollChanged
         v.onScrollUp = onScrollUp
+        v.onDocumentHeightChanged = onDocumentHeightChanged
     }
 
     private final class ScrollDetectNSView: NSView {
         var onAttachScrollView: ((NSScrollView) -> Void)?
         var onScrollChanged: ((CGFloat, Bool) -> Void)?
         var onScrollUp: (() -> Void)?
+        var onDocumentHeightChanged: (() -> Void)?
         private var wheelMonitor: Any?
         private var boundsObserver: NSObjectProtocol?
+        private var docFrameObserver: NSObjectProtocol?
+        private var lastDocHeight: CGFloat = 0
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -1497,7 +2372,27 @@ private struct ScrollPositionBridge: NSViewRepresentable {
                     let y = sv.contentView.bounds.origin.y
                     let maxY = max(0, docView.bounds.height - sv.contentView.bounds.height)
                     let atBottom = (maxY - y) <= 24
-                    self.onScrollChanged?(y, atBottom)
+                    DispatchQueue.main.async {
+                        self.onScrollChanged?(y, atBottom)
+                    }
+                }
+            }
+            if docFrameObserver == nil, let docView = sv.documentView {
+                docView.postsFrameChangedNotifications = true
+                lastDocHeight = docView.bounds.height
+                docFrameObserver = NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification,
+                    object: docView,
+                    queue: .main
+                ) { [weak self, weak docView] _ in
+                    guard let self = self, let docView = docView else { return }
+                    let h = docView.bounds.height
+                    if abs(h - self.lastDocHeight) > 1 {
+                        self.lastDocHeight = h
+                        DispatchQueue.main.async {
+                            self.onDocumentHeightChanged?()
+                        }
+                    }
                 }
             }
         }
@@ -1510,6 +2405,10 @@ private struct ScrollPositionBridge: NSViewRepresentable {
             if let obs = boundsObserver {
                 NotificationCenter.default.removeObserver(obs)
                 boundsObserver = nil
+            }
+            if let obs = docFrameObserver {
+                NotificationCenter.default.removeObserver(obs)
+                docFrameObserver = nil
             }
         }
 

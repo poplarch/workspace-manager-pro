@@ -448,6 +448,32 @@ final class AppState: ObservableObject {
         return built
     }
 
+    func workspacePickerEntries(sourceWorkspace: String?, query: String) -> [FileEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let wsName = sourceWorkspace, !wsName.isEmpty {
+            let list = entriesForWorkspace(wsName)
+            guard !trimmed.isEmpty else { return list }
+            return list.filter { $0.matches(query: trimmed) }
+        }
+        var seen = Set<String>()
+        var result: [FileEntry] = []
+        for entry in buildAllWorkspacesEntries(query: "") {
+            let matchesQuery: Bool
+            if trimmed.isEmpty {
+                matchesQuery = true
+            } else if trimmed.lowercased().hasPrefix("ws:") {
+                let wsKey = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                matchesQuery = wsKey.isEmpty || entry.sourceWorkspace.localizedCaseInsensitiveContains(wsKey)
+            } else {
+                matchesQuery = entry.matches(query: trimmed) || entry.sourceWorkspace.localizedCaseInsensitiveContains(trimmed)
+            }
+            if matchesQuery && seen.insert(entry.path).inserted {
+                result.append(entry)
+            }
+        }
+        return result
+    }
+
     private func buildAllWorkspacesEntries(query: String, excludeWorkspace: String? = nil) -> [FileEntry] {
         var result: [FileEntry] = []
         for ws in workspaces {

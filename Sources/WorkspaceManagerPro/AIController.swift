@@ -423,6 +423,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
         store.saveSession(sessions[idx])
     }
 
+    func clearPendingAttachments() {
+        guard let idx = activeSessionIndex, !sessions[idx].pendingAttachments.isEmpty else { return }
+        sessions[idx].pendingAttachments.removeAll()
+        store.saveSession(sessions[idx])
+    }
+
     func clearCurrentSessionMessages() {
         guard !isStreaming, let idx = activeSessionIndex else { return }
         sessions[idx].messages.removeAll()

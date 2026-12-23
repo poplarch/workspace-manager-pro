@@ -428,7 +428,7 @@ struct AIAssistantView: View {
                         .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
-                .help(local.wideReadingMode ? "切换为居中舒适阅读宽度 (700px)" : "切换为全宽显示")
+                .help(local.wideReadingMode ? "切换为居中舒适阅读宽度 (860px)" : "切换为全宽显示")
 
                 Button("快捷浮窗") {
                     state.quickChatController?.toggle()
@@ -502,7 +502,7 @@ struct AIAssistantView: View {
                             .onPreferenceChange(QuestionOffsetsPreferenceKey.self) { offsets in
                                 local.questionMinYById = offsets
                             }
-                            .frame(maxWidth: local.wideReadingMode ? .infinity : 700, alignment: .leading)
+                            .frame(maxWidth: local.wideReadingMode ? .infinity : 860, alignment: .leading)
                             Spacer(minLength: 0)
                         }
                         .padding(.leading, questionTurns.count >= 2 ? 32 : 16)

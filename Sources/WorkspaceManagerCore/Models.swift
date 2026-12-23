@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.1.1"
+public let APP_VERSION = "1.1.2"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,14 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.1.2",
+        date: "2026-12-23",
+        items: [
+            "优化 AI 助手主窗口默认居中阅读宽度，由 700pt 提升至 860pt（实际内容区 820pt），大幅改善代码块、表格与 Mermaid 流程图的横向展示空间与阅读观感。",
+            "修复状态栏托盘菜单「更多选项 → 开机自启动」在勾选状态下的图标列空白间距问题，保持菜单项图标与文字左边缘像素级对齐。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.1.1",
         date: "2026-12-23",

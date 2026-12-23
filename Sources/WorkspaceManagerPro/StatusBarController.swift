@@ -164,7 +164,7 @@ final class StatusBarController: NSObject {
 
         let autoItem = MenuHelper.item(
             "开机自启动",
-            reserveIconSpace: true,
+            symbol: "power.circle",
             target: self,
             action: #selector(handleToggleAutostart)
         )

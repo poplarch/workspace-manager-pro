@@ -6,6 +6,7 @@ import WorkspaceManagerCore
 enum NavTab: Int {
     case workspaces = 0
     case history = 1
+    case ai = 2
 }
 
 enum FileSortColumn: String {
@@ -20,8 +21,11 @@ struct UndoRemoveItem {
 
 final class AppState: ObservableObject {
     let repo: WorkspaceRepository
+    let ai: AIController
     let hotkeyManager = GlobalHotkeyManager()
+    let quickChatHotkeyManager = GlobalHotkeyManager()
     var statusBarController: StatusBarController?
+    var quickChatController: QuickChatPanelController?
     weak var mainWindow: NSWindow?
 
     @Published var activeTab: NavTab = .workspaces
@@ -71,6 +75,9 @@ final class AppState: ObservableObject {
     @Published var focusFilterTrigger: Int = 0
     @Published var focusWsTableTrigger: Int = 0
     @Published var focusNewWorkspaceTrigger: Int = 0
+    @Published var aiSidebarVisible: Bool = true
+    @Published var aiComposerFocusTrigger: Int = 0
+    @Published var quickChatFocusTrigger: Int = 0
     @Published var showCommandHints: Bool = false
 
     var palette: ThemePalette { ThemePalette.forTheme(effectiveTheme) }
@@ -81,7 +88,11 @@ final class AppState: ObservableObject {
     }
 
     var sidebarVisible: Bool {
-        activeTab == .workspaces ? wsSidebarVisible : histSidebarVisible
+        switch activeTab {
+        case .workspaces: return wsSidebarVisible
+        case .history: return histSidebarVisible
+        case .ai: return aiSidebarVisible
+        }
     }
 
     private var undoStack: [UndoRemoveItem] = []
@@ -95,7 +106,9 @@ final class AppState: ObservableObject {
 
     init() {
         let appDir = Bundle.main.bundleURL.deletingLastPathComponent()
-        self.repo = WorkspaceRepository(appDir: appDir)
+        let repository = WorkspaceRepository(appDir: appDir)
+        self.repo = repository
+        self.ai = AIController(sessionDir: repository.sessionDir)
         self.sidebarWidth = CGFloat(max(160, min(600, repo.config.sidebarWidth)))
         seedDemoIfEmpty()
         refreshTheme()
@@ -167,6 +180,22 @@ final class AppState: ObservableObject {
         }
     }
 
+    func registerQuickChatHotkey() {
+        let hk = ai.config.quickChatHotkey
+        _ = quickChatHotkeyManager.register(hotkey: hk) { [weak self] in
+            self?.quickChatController?.toggle()
+        }
+    }
+
+    func sendFilesToAI(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        _ = ai.createNewSession(withPaths: paths)
+        activeTab = .ai
+        aiComposerFocusTrigger += 1
+        bringToFront()
+        updateWindowTitle()
+    }
+
     private func seedDemoIfEmpty() {
         if repo.listWorkspaces().isEmpty {
             let demoURL = repo.wsURL("示例工作区")
@@ -178,7 +207,9 @@ final class AppState: ObservableObject {
 
     func updateWindowTitle() {
         let title: String
-        if activeTab == .history {
+        if activeTab == .ai {
+            title = "AI 助手"
+        } else if activeTab == .history {
             title = "最近历史"
         } else if !selectedWorkspaceName.isEmpty {
             title = selectedWorkspaceName
@@ -215,6 +246,7 @@ final class AppState: ObservableObject {
     func quitApp() {
         saveWindowGeometry()
         hotkeyManager.unregister()
+        quickChatHotkeyManager.unregister()
         NSApp.terminate(nil)
     }
 
@@ -229,6 +261,9 @@ final class AppState: ObservableObject {
     // MARK: - Navigation & Sidebar
 
     func switchTab(_ tab: NavTab) {
+        if ai.renamingSessionId != nil {
+            ai.commitRenameSession()
+        }
         activeTab = tab
         updateWindowTitle()
     }
@@ -281,6 +316,7 @@ final class AppState: ObservableObject {
         if saveHistorySheetActive { saveHistorySheetActive = false; return }
         if renameWorkspaceTarget != nil { renameWorkspaceTarget = nil; return }
         if inlineEditingWorkspaceName != nil { inlineEditingWorkspaceName = nil; return }
+        if ai.renamingSessionId != nil { ai.cancelRenameSession(); return }
         if renameDiskFileTarget != nil { renameDiskFileTarget = nil; return }
 
         if activeTab == .workspaces && !wsFilterText.isEmpty {
@@ -295,10 +331,10 @@ final class AppState: ObservableObject {
     }
 
     func toggleSidebar() {
-        if activeTab == .workspaces {
-            wsSidebarVisible.toggle()
-        } else {
-            histSidebarVisible.toggle()
+        switch activeTab {
+        case .workspaces: wsSidebarVisible.toggle()
+        case .history: histSidebarVisible.toggle()
+        case .ai: aiSidebarVisible.toggle()
         }
     }
 

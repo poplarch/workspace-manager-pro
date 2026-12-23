@@ -325,7 +325,7 @@ struct WorkspaceSidebarView: View {
     private func reorderDraggedWorkspace(src: String, dst: String, after: Bool) {
         var names = state.workspaces.map { $0.name }
         guard let fromIdx = names.firstIndex(of: src),
-              let rawToIdx = names.firstIndex(of: dst) else { return }
+              names.contains(dst) else { return }
         let srcPinned = state.repo.isPinned(src)
         let dstPinned = state.repo.isPinned(dst)
         guard srcPinned == dstPinned else { return }

@@ -31,6 +31,7 @@ struct FileTableView: NSViewRepresentable {
     var onRenameFile: ((String) -> Void)?
     var onSaveAsNewWorkspace: (() -> Void)?
     var onJumpToWorkspace: ((String, String) -> Void)?
+    var onSendToAI: (([String]) -> Void)?
     var onTransferToWorkspace: (String, [String], Bool) -> Void
     var onMoveToTrash: ([String]) -> Void
     var onHeaderClick: ((FileSortColumn) -> Void)?
@@ -112,6 +113,10 @@ struct FileTableView: NSViewRepresentable {
             tc.headerCell = hCell
             table.addTableColumn(tc)
         }
+
+        let saveKey = isWorkspaceMode ? "WorkspaceManagerPro.wsTableCols.v1" : "WorkspaceManagerPro.histTableCols.v1"
+        table.autosaveName = NSTableView.AutosaveName(saveKey)
+        table.autosaveTableColumns = true
 
         table.delegate = context.coordinator
         table.dataSource = context.coordinator
@@ -492,6 +497,12 @@ struct FileTableView: NSViewRepresentable {
                 menu.addItem(jumpItem)
             }
 
+            let aiItem = NSMenuItem(title: "发送到 AI 分析", action: #selector(ctxSendToAI), keyEquivalent: "")
+            aiItem.attributedTitle = makeMenuTitle("发送到 AI 分析", symbol: "sparkles")
+            aiItem.target = self
+            aiItem.representedObject = paths
+            menu.addItem(aiItem)
+
             if parent.isWorkspaceMode {
                 let noteItem = NSMenuItem(title: "添加 / 编辑备注...", action: #selector(ctxEditNote), keyEquivalent: "")
                 noteItem.attributedTitle = makeMenuTitle("添加 / 编辑备注...", symbol: "note.text")
@@ -619,6 +630,12 @@ struct FileTableView: NSViewRepresentable {
         @objc private func ctxJumpToWs(_ sender: NSMenuItem) {
             if let pair = sender.representedObject as? (String, String) {
                 parent.onJumpToWorkspace?(pair.0, pair.1)
+            }
+        }
+
+        @objc private func ctxSendToAI(_ sender: NSMenuItem) {
+            if let paths = sender.representedObject as? [String] {
+                parent.onSendToAI?(paths)
             }
         }
 

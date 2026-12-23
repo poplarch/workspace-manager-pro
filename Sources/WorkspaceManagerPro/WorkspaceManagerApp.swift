@@ -50,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if state.statusBarController == nil {
             state.statusBarController = StatusBarController(appState: state)
         }
+        if state.quickChatController == nil {
+            state.quickChatController = QuickChatPanelController(appState: state)
+        }
+        state.registerQuickChatHotkey()
         installKeyMonitor()
         installFlagsMonitor()
     }
@@ -92,14 +96,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.hideCommandHints()
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
-            // Cmd+1..9 -> switch to workspace 1..9
+            // Cmd+1..9 -> switch to AI session 1..9 (when in AI tab) or workspace 1..9
             if mods == .command,
                let chars = event.charactersIgnoringModifiers,
                chars.count == 1,
                let digit = Int(chars),
                (1...9).contains(digit) {
-                state.selectWorkspaceByIndex(digit - 1)
+                if state.activeTab == .ai {
+                    state.ai.selectSessionByIndex(digit - 1)
+                } else {
+                    state.selectWorkspaceByIndex(digit - 1)
+                }
                 return nil
+            }
+
+            // AI tab Up/Down session switching:
+            // - Plain Up/Down when not in a field editor and (not in NSTextView OR composer is empty)
+            // - Option+Cmd+Up/Down even while typing in composer (never Ctrl+Up/Down which are macOS system shortcuts)
+            if state.activeTab == .ai && (event.keyCode == 126 || event.keyCode == 125) {
+                let delta = (event.keyCode == 126) ? -1 : 1
+                let frTextView = NSApp.keyWindow?.firstResponder as? NSTextView
+                let inFieldEditor = frTextView?.isFieldEditor == true
+                let inNonEmptyComposer = (frTextView != nil) && !(frTextView?.string.isEmpty ?? true)
+                if (mods.isEmpty && !inFieldEditor && !inNonEmptyComposer) || mods == [.command, .option] {
+                    state.ai.selectAdjacentSession(delta: delta)
+                    return nil
+                }
             }
 
             // Esc -> close QuickLook, clear filter, or hide main window (never swallow Esc for system panels)
@@ -112,7 +134,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             // Ctrl+Tab / Ctrl+Shift+Tab -> switch page
             if event.keyCode == 48 && (mods == .control || mods == [.control, .shift]) {
-                state.switchTab(state.activeTab == .workspaces ? .history : .workspaces)
+                let reverse = mods.contains(.shift)
+                let nextTab: NavTab
+                switch state.activeTab {
+                case .workspaces: nextTab = reverse ? .ai : .history
+                case .history: nextTab = reverse ? .workspaces : .ai
+                case .ai: nextTab = reverse ? .history : .workspaces
+                }
+                state.switchTab(nextTab)
                 return nil
             }
             // Option+Return -> rename single file (if file table focused) or current workspace
@@ -208,8 +237,13 @@ struct WorkspaceManagerMacApp: App {
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("新建工作区") {
-                    state.focusNewWorkspaceInput()
+                Button(state.activeTab == .ai ? "新建 AI 对话" : "新建工作区") {
+                    if state.activeTab == .ai {
+                        _ = state.ai.createNewSession()
+                        state.aiComposerFocusTrigger += 1
+                    } else {
+                        state.focusNewWorkspaceInput()
+                    }
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
@@ -233,7 +267,11 @@ struct WorkspaceManagerMacApp: App {
 
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销移除") {
-                    state.undoLastRemove()
+                    if let fr = NSApp.keyWindow?.firstResponder, fr is NSTextView {
+                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                    } else {
+                        state.undoLastRemove()
+                    }
                 }
                 .keyboardShortcut("z", modifiers: .command)
             }
@@ -268,6 +306,11 @@ struct WorkspaceManagerMacApp: App {
                 }
                 .keyboardShortcut("2", modifiers: [.command, .shift])
 
+                Button("AI 助手") {
+                    state.switchTab(.ai)
+                }
+                .keyboardShortcut("3", modifiers: [.command, .shift])
+
                 Divider()
 
                 Button("收起 / 展开侧边栏") {
@@ -278,8 +321,10 @@ struct WorkspaceManagerMacApp: App {
                 Button("刷新当前视图") {
                     if state.activeTab == .workspaces {
                         state.loadCurrentWorkspaceFiles()
-                    } else {
+                    } else if state.activeTab == .history {
                         state.refreshHistoryTab()
+                    } else {
+                        Task { _ = try? await state.ai.refreshRemoteModels() }
                     }
                 }
                 .keyboardShortcut("r", modifiers: .command)

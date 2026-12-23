@@ -28,36 +28,48 @@ public enum HotkeyHelper {
     public static func formatShortcut(_ seq: String) -> String {
         let parts = seq.split(separator: "+").map(String.init)
         let map: [String: String] = [
-            "Ctrl": "⌘",
+            "Ctrl": "⌃",
+            "Control": "⌃",
             "Cmd": "⌘",
             "Command": "⌘",
             "Shift": "⇧",
             "Alt": "⌥",
             "Option": "⌥",
-            "Meta": "^",
-            "Control": "^",
+            "Meta": "⌘",
             "Return": "↩",
             "Delete": "⌫",
             "Up": "↑",
             "Down": "↓"
         ]
-        // Note: In PyQt5 config, "Ctrl+Cmd+W" means Control + Command + W (in hotkey_manager.py).
-        // For display in UI tooltips, if "Cmd" is present, "Ctrl" means Control (^).
-        let hasCmd = parts.contains { $0.caseInsensitiveCompare("Cmd") == .orderedSame || $0.caseInsensitiveCompare("Command") == .orderedSame }
         let out: [String] = parts.map { p in
-            if hasCmd && p.caseInsensitiveCompare("Ctrl") == .orderedSame {
-                return "^"
-            }
-            return map[p] ?? p
+            let cap = p.prefix(1).uppercased() + p.dropFirst().lowercased()
+            return map[p] ?? map[cap] ?? p
         }
-        let mods = Set(["⌘", "⇧", "⌥", "^"])
+        let mods = Set(["⌘", "⇧", "⌥", "⌃"])
         if out.count > 1 && out.dropLast().allSatisfy({ mods.contains($0) }) {
             return out.joined()
         }
         return out.joined(separator: "+")
     }
 
-    public static func checkConflict(_ hotkeyStr: String) -> (level: String, message: String) {
+    public static func canonicalHotkey(_ hotkeyStr: String) -> String {
+        hotkeyStr.split(separator: "+")
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { !$0.isEmpty }
+            .map { tok in
+                switch tok {
+                case "control": return "ctrl"
+                case "option": return "alt"
+                case "command", "meta", "win": return "cmd"
+                case "enter": return "return"
+                default: return tok
+                }
+            }
+            .sorted()
+            .joined(separator: "+")
+    }
+
+    public static func checkConflict(_ hotkeyStr: String, otherHotkey: String? = nil) -> (level: String, message: String) {
         let trimmed = hotkeyStr.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed == "禁用" || trimmed.lowercased() == "none" {
             return ("ok", "已禁用全局唤醒")
@@ -67,6 +79,14 @@ public enum HotkeyHelper {
             .filter { !$0.isEmpty }
             .joined(separator: "+")
         let low = norm.lowercased()
+
+        if let other = otherHotkey {
+            let c1 = canonicalHotkey(trimmed)
+            let c2 = canonicalHotkey(other)
+            if !c1.isEmpty && c1 == c2 {
+                return ("error", "冲突：与另一个全局快捷键重复")
+            }
+        }
 
         let osConflicts: [String: String] = [
             "cmd+space": "与 MacOS 聚焦搜索 (Spotlight) 冲突",
@@ -116,22 +136,99 @@ public enum HotkeyHelper {
         guard let kc = keyCode else { return nil }
         return (kc, mods)
     }
+
+    private static let keyNamesByCode: [UInt16: String] = [
+        UInt16(kVK_ANSI_A): "A", UInt16(kVK_ANSI_S): "S", UInt16(kVK_ANSI_D): "D",
+        UInt16(kVK_ANSI_F): "F", UInt16(kVK_ANSI_H): "H", UInt16(kVK_ANSI_G): "G",
+        UInt16(kVK_ANSI_Z): "Z", UInt16(kVK_ANSI_X): "X", UInt16(kVK_ANSI_C): "C",
+        UInt16(kVK_ANSI_V): "V", UInt16(kVK_ANSI_B): "B", UInt16(kVK_ANSI_Q): "Q",
+        UInt16(kVK_ANSI_W): "W", UInt16(kVK_ANSI_E): "E", UInt16(kVK_ANSI_R): "R",
+        UInt16(kVK_ANSI_Y): "Y", UInt16(kVK_ANSI_T): "T", UInt16(kVK_ANSI_1): "1",
+        UInt16(kVK_ANSI_2): "2", UInt16(kVK_ANSI_3): "3", UInt16(kVK_ANSI_4): "4",
+        UInt16(kVK_ANSI_6): "6", UInt16(kVK_ANSI_5): "5", UInt16(kVK_ANSI_9): "9",
+        UInt16(kVK_ANSI_7): "7", UInt16(kVK_ANSI_8): "8", UInt16(kVK_ANSI_0): "0",
+        UInt16(kVK_ANSI_O): "O", UInt16(kVK_ANSI_U): "U", UInt16(kVK_ANSI_I): "I",
+        UInt16(kVK_ANSI_P): "P", UInt16(kVK_ANSI_L): "L", UInt16(kVK_ANSI_J): "J",
+        UInt16(kVK_ANSI_K): "K", UInt16(kVK_ANSI_N): "N", UInt16(kVK_ANSI_M): "M",
+        UInt16(kVK_Return): "Return", UInt16(kVK_Tab): "Tab", UInt16(kVK_Space): "Space",
+        UInt16(kVK_F1): "F1", UInt16(kVK_F2): "F2", UInt16(kVK_F3): "F3",
+        UInt16(kVK_F4): "F4", UInt16(kVK_F5): "F5", UInt16(kVK_F6): "F6",
+        UInt16(kVK_F7): "F7", UInt16(kVK_F8): "F8", UInt16(kVK_F9): "F9",
+        UInt16(kVK_F10): "F10", UInt16(kVK_F11): "F11", UInt16(kVK_F12): "F12",
+        UInt16(kVK_LeftArrow): "Left", UInt16(kVK_RightArrow): "Right",
+        UInt16(kVK_DownArrow): "Down", UInt16(kVK_UpArrow): "Up"
+    ]
+
+    public static func formatEventToHotkeyString(_ event: NSEvent) -> String? {
+        guard let keyName = keyNamesByCode[event.keyCode] else { return nil }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        var parts: [String] = []
+        if flags.contains(.control) { parts.append("Ctrl") }
+        if flags.contains(.option) { parts.append("Alt") }
+        if flags.contains(.shift) { parts.append("Shift") }
+        if flags.contains(.command) { parts.append("Cmd") }
+
+        let isFunctionKey = keyName.hasPrefix("F") && Int(keyName.dropFirst()) != nil
+        guard !parts.isEmpty || isFunctionKey else { return nil }
+        parts.append(keyName)
+        return parts.joined(separator: "+")
+    }
 }
 
 public final class GlobalHotkeyManager {
+    private static var nextHotkeyId: UInt32 = 1
+    private static var activeManagers: [WeakManagerBox] = []
+    private static var isSuspended: Bool = false
+
+    private final class WeakManagerBox {
+        weak var value: GlobalHotkeyManager?
+        init(_ value: GlobalHotkeyManager) { self.value = value }
+    }
+
+    public static func suspendAll() {
+        isSuspended = true
+        activeManagers.removeAll { $0.value == nil }
+        for box in activeManagers {
+            box.value?.unregisterHardwareHotkeyOnly()
+        }
+    }
+
+    public static func resumeAll() {
+        isSuspended = false
+        activeManagers.removeAll { $0.value == nil }
+        for box in activeManagers {
+            if let mgr = box.value, !mgr.registeredHotkeyString.isEmpty, let cb = mgr.onTrigger {
+                _ = mgr.register(hotkey: mgr.registeredHotkeyString, onTrigger: cb)
+            }
+        }
+    }
+
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
     private var onTrigger: (() -> Void)?
+    private var registeredHotkeyString: String = ""
+    private let assignedHotKeyID: UInt32
 
-    public init() {}
+    public init() {
+        self.assignedHotKeyID = Self.nextHotkeyId
+        Self.nextHotkeyId += 1
+        Self.activeManagers.append(WeakManagerBox(self))
+    }
 
     deinit {
         unregister()
+        Self.activeManagers.removeAll { $0.value == nil || $0.value === self }
     }
 
     public func register(hotkey: String, onTrigger: @escaping () -> Void) -> Bool {
-        unregister()
+        unregisterHardwareHotkeyOnly()
         self.onTrigger = onTrigger
+        self.registeredHotkeyString = hotkey
+
+        if Self.isSuspended {
+            return HotkeyHelper.parseCarbonHotkey(hotkey) != nil
+        }
+
         guard let parsed = HotkeyHelper.parseCarbonHotkey(hotkey) else {
             return false
         }
@@ -140,9 +237,27 @@ public final class GlobalHotkeyManager {
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         let statusHandler = InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData -> OSStatus in
-                guard let userData = userData else { return noErr }
+            { _, event, userData -> OSStatus in
+                guard let userData = userData, let event = event else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                var firedID = EventHotKeyID()
+                let paramStatus = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &firedID
+                )
+                guard paramStatus == noErr else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 let mgr = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
+                guard firedID.signature == 0x574D5052 && firedID.id == mgr.assignedHotKeyID else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 DispatchQueue.main.async {
                     mgr.onTrigger?()
                 }
@@ -155,7 +270,7 @@ public final class GlobalHotkeyManager {
         )
         guard statusHandler == noErr else { return false }
 
-        let hotKeyID = EventHotKeyID(signature: 0x574D5052, id: 1) // 'WMPR'
+        let hotKeyID = EventHotKeyID(signature: 0x574D5052, id: assignedHotKeyID) // 'WMPR'
         let regStatus = RegisterEventHotKey(
             parsed.keyCode,
             parsed.modifiers,
@@ -164,10 +279,20 @@ public final class GlobalHotkeyManager {
             0,
             &hotKeyRef
         )
-        return regStatus == noErr
+        if regStatus != noErr {
+            unregisterHardwareHotkeyOnly()
+            return false
+        }
+        return true
     }
 
     public func unregister() {
+        registeredHotkeyString = ""
+        onTrigger = nil
+        unregisterHardwareHotkeyOnly()
+    }
+
+    private func unregisterHardwareHotkeyOnly() {
         if let hk = hotKeyRef {
             UnregisterEventHotKey(hk)
             hotKeyRef = nil

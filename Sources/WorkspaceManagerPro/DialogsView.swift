@@ -17,8 +17,20 @@ private final class SettingsDraft: ObservableObject {
     @Published var restorePdfCount: Int
     @Published var globalHotkey: String
     @Published var logLevel: String
+    @Published var aiApiKey: String
+    @Published var aiBaseURL: String
+    @Published var aiProxyURL: String
+    @Published var aiTimeoutSeconds: Int
+    @Published var aiDefaultModel: String
+    @Published var aiThinkingLevel: ThinkingLevel
+    @Published var aiQuickHotkey: String
+    @Published var aiQuickHideOnBlur: Bool
+    @Published var aiAutoFollowUp: Bool
+    @Published var aiSystemPrompt: String
+    @Published var aiTestStatus: String = ""
+    @Published var aiTesting: Bool = false
 
-    init(config c: AppConfig) {
+    init(config c: AppConfig, aiConfig: AIConfig, apiKey: String) {
         self.fontSize = c.fontSize
         self.themeMode = c.themeMode
         self.darkStartHour = c.darkStartHour
@@ -33,6 +45,16 @@ private final class SettingsDraft: ObservableObject {
         self.restorePdfCount = c.restorePdfCount
         self.globalHotkey = c.globalHotkey
         self.logLevel = c.logLevel
+        self.aiApiKey = apiKey
+        self.aiBaseURL = aiConfig.baseURL
+        self.aiProxyURL = aiConfig.proxyURL
+        self.aiTimeoutSeconds = aiConfig.timeoutSeconds
+        self.aiDefaultModel = aiConfig.defaultModelId
+        self.aiThinkingLevel = aiConfig.thinkingLevel
+        self.aiQuickHotkey = aiConfig.quickChatHotkey
+        self.aiQuickHideOnBlur = aiConfig.quickChatHideOnBlur
+        self.aiAutoFollowUp = aiConfig.autoFollowUpEnabled
+        self.aiSystemPrompt = aiConfig.systemPrompt
     }
 }
 
@@ -43,7 +65,7 @@ struct SettingsDialogView: View {
 
     init(state: AppState) {
         self.state = state
-        _draft = StateObject(wrappedValue: SettingsDraft(config: state.repo.config))
+        _draft = StateObject(wrappedValue: SettingsDraft(config: state.repo.config, aiConfig: state.ai.config, apiKey: state.ai.apiKey))
     }
 
     var body: some View {
@@ -54,6 +76,7 @@ struct SettingsDialogView: View {
                     navCategoryRow(idx: 0, icon: "paintbrush", title: "外观与主题", pal: pal)
                     navCategoryRow(idx: 1, icon: "folder", title: "会话与恢复", pal: pal)
                     navCategoryRow(idx: 2, icon: "gearshape", title: "系统与热键", pal: pal)
+                    navCategoryRow(idx: 3, icon: "sparkles", title: "AI 与模型", pal: pal)
                     Spacer()
                 }
                 .padding(10)
@@ -68,8 +91,10 @@ struct SettingsDialogView: View {
                             appearancePage(pal: pal)
                         } else if draft.selectedPage == 1 {
                             sessionPage(pal: pal)
-                        } else {
+                        } else if draft.selectedPage == 2 {
                             systemPage(pal: pal)
+                        } else {
+                            aiPage(pal: pal)
                         }
                     }
                     .padding(.top, 8)
@@ -220,23 +245,21 @@ struct SettingsDialogView: View {
 
     @ViewBuilder
     private func systemPage(pal: ThemePalette) -> some View {
-        let conflict = HotkeyHelper.checkConflict(draft.globalHotkey)
+        let conflict = HotkeyHelper.checkConflict(draft.globalHotkey, otherHotkey: draft.aiQuickHotkey)
         settingsCard(title: "系统与热键", subtitle: "配置全局呼出热键、关闭行为与可观测性运行日志级别", pal: pal) {
             settingRow(
                 title: "全局唤醒快捷键",
-                desc: "支持组合键或留空禁用",
-                tip: "默认 Ctrl+Cmd+W，可输入如 Ctrl+Cmd+W、Option+Space，或输入「禁用」关闭全局热键。",
+                desc: "点击右侧框后直接按下组合键录制",
+                tip: "默认 Ctrl+Cmd+W。点击录制框后直接按下组合键（如 ⌥Space 或 ⌘⇧Space），按 Backspace 或点击 × 可清空禁用。",
                 pal: pal
             ) {
                 VStack(alignment: .trailing, spacing: 4) {
-                    TextField("Ctrl+Cmd+W", text: $draft.globalHotkey)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: max(12, state.fontSize - 1)))
-                        .padding(.horizontal, 10)
-                        .frame(width: 168, height: 30)
-                        .background(Color(hex: pal.bgElevated))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                        .cornerRadius(6)
+                    ShortcutRecorderField(
+                        shortcut: $draft.globalHotkey,
+                        placeholder: "点击录制 (如 Ctrl+Cmd+W)",
+                        pal: pal,
+                        fontSize: state.fontSize
+                    )
                     if conflict.level != "ok" {
                         Text(conflict.message)
                             .font(.system(size: max(10.5, state.fontSize - 3)))
@@ -266,6 +289,190 @@ struct SettingsDialogView: View {
                 }
                 .labelsHidden()
                 .frame(width: 210)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func aiPage(pal: ThemePalette) -> some View {
+        let aiConflict = HotkeyHelper.checkConflict(draft.aiQuickHotkey, otherHotkey: draft.globalHotkey)
+        settingsCard(title: "Google Gemini API", subtitle: "密钥安全保存在 macOS 钥匙串 (Keychain)，对话历史本地存储", pal: pal) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Gemini API Key")
+                        .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
+                        .foregroundColor(Color(hex: pal.text))
+                    Spacer()
+                    Button(draft.aiTesting ? "测试中..." : "测试连接") {
+                        let key = draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let base = draft.aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let timeout = draft.aiTimeoutSeconds
+                        guard !key.isEmpty else {
+                            draft.aiTestStatus = "请先输入 API Key"
+                            return
+                        }
+                        draft.aiTesting = true
+                        draft.aiTestStatus = ""
+                        Task {
+                            do {
+                                let models = try await GeminiClient.fetchAvailableModels(
+                                    apiKey: key,
+                                    baseURL: base,
+                                    proxyURL: proxy,
+                                    timeoutSeconds: timeout
+                                )
+                                await MainActor.run {
+                                    state.ai.applyFetchedModels(models)
+                                    draft.aiTesting = false
+                                    draft.aiTestStatus = "连接成功，已同步 \(models.count) 个可用模型"
+                                }
+                            } catch {
+                                await MainActor.run {
+                                    draft.aiTesting = false
+                                    draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                    .disabled(draft.aiTesting)
+                }
+
+                SecureField("AIza...", text: $draft.aiApiKey)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: max(12, state.fontSize - 1)))
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(Color(hex: pal.bgElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                    .cornerRadius(6)
+
+                if !draft.aiTestStatus.isEmpty {
+                    Text(draft.aiTestStatus)
+                        .font(.system(size: max(11, state.fontSize - 2.5)))
+                        .foregroundColor(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                }
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            settingRow(
+                title: "API Base URL",
+                desc: "默认官方地址，支持自定义代理网关",
+                pal: pal
+            ) {
+                TextField("https://generativelanguage.googleapis.com", text: $draft.aiBaseURL)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: max(12, state.fontSize - 1)))
+                    .padding(.horizontal, 10)
+                    .frame(width: 240, height: 30)
+                    .background(Color(hex: pal.bgElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                    .cornerRadius(6)
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            settingRow(
+                title: "AI 专用代理 (HTTP / SOCKS5)",
+                desc: "仅对 AI 请求生效，留空则跟随系统代理",
+                tip: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，也可直接填 127.0.0.1:7890。",
+                pal: pal
+            ) {
+                TextField("如 http://127.0.0.1:7890", text: $draft.aiProxyURL)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: max(12, state.fontSize - 1)))
+                    .padding(.horizontal, 10)
+                    .frame(width: 240, height: 30)
+                    .background(Color(hex: pal.bgElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                    .cornerRadius(6)
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            settingRow(
+                title: "请求超时 (秒)",
+                desc: "长思考或大文件分析建议设为 120 ~ 300 秒",
+                pal: pal
+            ) {
+                NumericStepperView(value: $draft.aiTimeoutSeconds, range: 30...600, palette: pal, fontSize: state.fontSize)
+            }
+        }
+
+        settingsCard(title: "模型、思考与快速提问", subtitle: "模型按置顶与使用频率排序；全局快速提问浮窗可替代 Alfred Chat", pal: pal) {
+            settingRow(title: "默认模型", desc: "新建对话与 Quick Chat 默认使用的模型", pal: pal) {
+                Picker("", selection: $draft.aiDefaultModel) {
+                    ForEach(state.ai.availableModels) { m in
+                        Text(m.displayName).tag(m.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 210)
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            settingRow(title: "默认思考深度", desc: "控制模型推理预算（低 / 中 / 高）", pal: pal) {
+                Picker("", selection: $draft.aiThinkingLevel) {
+                    ForEach(ThinkingLevel.allCases) { lvl in
+                        Text(lvl.displayName).tag(lvl)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 180)
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            settingRow(
+                title: "Quick Chat 全局热键",
+                desc: "点击右侧框后直接按下组合键录制（默认 Ctrl+Alt+Space）",
+                tip: "随时随地呼出独立 Quick Chat 浮窗，不弹主窗口。按 Backspace 或点击 × 可禁用。",
+                pal: pal
+            ) {
+                VStack(alignment: .trailing, spacing: 4) {
+                    ShortcutRecorderField(
+                        shortcut: $draft.aiQuickHotkey,
+                        placeholder: "点击录制 (如 Ctrl+Alt+Space)",
+                        pal: pal,
+                        fontSize: state.fontSize
+                    )
+                    if aiConflict.level != "ok" {
+                        Text(aiConflict.message)
+                            .font(.system(size: max(10.5, state.fontSize - 3)))
+                            .foregroundColor(Color(hex: aiConflict.level == "error" ? pal.danger : pal.textSec))
+                    }
+                }
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            Toggle("呼出 Quick Chat 后失去焦点自动隐藏（类 Alfred / Spotlight 体验）", isOn: $draft.aiQuickHideOnBlur)
+                .font(.system(size: max(12, state.fontSize - 1)))
+                .foregroundColor(Color(hex: pal.text))
+
+            Divider().background(Color(hex: pal.divider))
+
+            Toggle("AI 回复后自动提炼下一步追问建议（点击填入可编辑）", isOn: $draft.aiAutoFollowUp)
+                .font(.system(size: max(12, state.fontSize - 1)))
+                .foregroundColor(Color(hex: pal.text))
+
+            Divider().background(Color(hex: pal.divider))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("系统提示词 (System Prompt)")
+                    .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
+                    .foregroundColor(Color(hex: pal.text))
+                TextEditor(text: $draft.aiSystemPrompt)
+                    .font(.system(size: max(11.5, state.fontSize - 2)))
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .frame(height: 64)
+                    .background(Color(hex: pal.bgElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                    .cornerRadius(6)
             }
         }
     }
@@ -328,6 +535,20 @@ struct SettingsDialogView: View {
         state.refreshTheme()
         state.reconfigureTimers()
         state.registerGlobalHotkey()
+        state.ai.updateCredentialsAndConfig(
+            apiKey: draft.aiApiKey,
+            baseURL: draft.aiBaseURL,
+            proxyURL: draft.aiProxyURL,
+            timeoutSeconds: draft.aiTimeoutSeconds,
+            defaultModel: draft.aiDefaultModel,
+            thinking: draft.aiThinkingLevel,
+            quickHotkey: draft.aiQuickHotkey,
+            quickHideOnBlur: draft.aiQuickHideOnBlur,
+            autoFollowUpEnabled: draft.aiAutoFollowUp,
+            systemPrompt: draft.aiSystemPrompt
+        )
+        state.registerQuickChatHotkey()
+        state.statusBarController?.rebuildMenu()
         if maxScanChanged {
             state.refreshHistoryTab()
         }
@@ -480,6 +701,7 @@ struct HelpDialogView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     helpGroup("1. 全局与窗口控制", [
                         ("全局唤醒 / 隐藏主窗口", state.repo.config.globalHotkey),
+                        ("全局呼出 Quick Chat (AI 快速提问)", state.ai.config.quickChatHotkey),
                         ("关闭预览/重命名、清空过滤或隐藏主窗口", "Esc"),
                         ("打开设置选项", "⌘,"),
                         ("查看使用帮助", "⌘?"),
@@ -487,15 +709,15 @@ struct HelpDialogView: View {
                     ], pal: pal)
 
                     helpGroup("2. 导航与全键盘检索", [
-                        ("切换「工作区管理 / 最近历史」", "⌃Tab / ⇧⌘1 / ⇧⌘2"),
-                        ("快速切换第 1~9 个工作区（按住 ⌘ 显示提示）", "⌘1 ~ ⌘9"),
-                        ("新建工作区（聚焦输入框）", "⌘N"),
+                        ("切换「工作区管理 / 最近历史 / AI 助手」", "⌃Tab / ⇧⌘1 / ⇧⌘2 / ⇧⌘3"),
+                        ("快速切换第 1~9 个工作区 / AI 会话（按住 ⌘ 显示角标）", "⌘1 ~ ⌘9"),
+                        ("新建工作区 / 新建 AI 对话", "⌘N"),
                         ("聚焦当前页搜索 / 过滤框", "⌘F"),
                         ("在文件列表中直接打字即时过滤", "直接打字"),
-                        ("折叠 / 展开左侧工作区栏", "⌘B"),
+                        ("折叠 / 展开左侧栏（工作区 / AI 会话）", "⌘B"),
                         ("快速聚焦文件列表（无选中时自动选首行）", "⌘L"),
-                        ("在工作区列表中上下切换工作区", "↑ / ↓"),
-                        ("刷新当前列表", "⌘R")
+                        ("上下切换工作区 / AI 会话（AI 输入框可用 ⌥⌘↑/↓）", "↑ / ↓"),
+                        ("刷新当前列表 / 刷新 AI 模型", "⌘R")
                     ], pal: pal)
 
                     helpGroup("3. 工作区与文件操作", [
@@ -524,6 +746,15 @@ struct HelpDialogView: View {
                         ("按扩展名筛选", "ext:pdf 或 ext:doc,wps"),
                         ("按完整路径筛选", "path:目录名 或输入 /"),
                         ("跨全部工作区检索", "all:关键词（或当前工作区 0 命中时一键查看）")
+                    ], pal: pal)
+
+                    helpGroup("6. AI 助手与富媒体渲染", [
+                        ("主窗口发送 / 换行", "↩ 发送 / ⇧↩ 或 ⌥↩ 换行"),
+                        ("Quick Chat 浮窗发送 / 关闭", "↩ 发送 / Esc 关闭"),
+                        ("粘贴剪贴板图片或文件作为附件", "⌘V（或拖拽 / +工作区文件）"),
+                        ("切换模型 / 思考深度 / 联网搜索", "顶部模型下拉 / 低·中·高 / 联网开关"),
+                        ("猜你想问续问建议", "点击填入编辑（非默认时追加），⌘点击直接发送"),
+                        ("富媒体 Markdown", "支持 KaTeX 公式、Mermaid 图表、语法高亮、Callout、脚注与 YouTube/B站浮窗")
                     ], pal: pal)
                 }
             }
@@ -763,85 +994,13 @@ struct SaveHistoryWorkspaceDialogView: View {
     }
 
     private func suggestedHistoryWorkspaceName() -> String {
-        let now = Date()
-        let dfDay = DateFormatter()
-        dfDay.dateFormat = "MMdd"
-        let mmdd = dfDay.string(from: now)
-        let dfTime = DateFormatter()
-        dfTime.dateFormat = "HHmm"
-        let hhmm = dfTime.string(from: now)
-
-        func sanitize(_ raw: String) -> String {
-            let invalid = CharacterSet(charactersIn: "/\\:*?\"<>|")
-            return raw.components(separatedBy: invalid).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        func dedup(_ base: String) -> String {
-            let clean = sanitize(base)
-            guard !clean.isEmpty else { return "历史归档-\(mmdd)-\(hhmm)" }
-            if !state.workspaces.contains(where: { $0.name == clean }) {
-                return clean
-            }
-            return "\(clean)-\(hhmm)"
-        }
-
         let selected = state.filteredHistoryEntries.filter { state.selectedHistoryPaths.contains($0.path) }
         let targets = selected.isEmpty ? state.filteredHistoryEntries : selected
-
-        let q = state.histFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty {
-            let tokens = q.split { $0 == " " || $0 == "|" }.map(String.init)
-            for tok in tokens {
-                if tok.hasPrefix("!") { continue }
-                if tok.lowercased().hasPrefix("ext:") {
-                    let ext = sanitize(String(tok.dropFirst(4)).split(separator: ",").first.map(String.init) ?? "")
-                    if !ext.isEmpty {
-                        return dedup("\(String(ext.prefix(10)))归档-\(mmdd)")
-                    }
-                } else {
-                    let rawTok = tok.lowercased().hasPrefix("path:") ? String(tok.dropFirst(5)) : tok
-                    let cleanTok = sanitize(rawTok)
-                    if !cleanTok.isEmpty {
-                        return dedup("\(String(cleanTok.prefix(12)))-\(mmdd)")
-                    }
-                }
-            }
-        }
-
-        if targets.count == 1, let only = targets.first {
-            let stem = sanitize((only.name as NSString).deletingPathExtension)
-            if !stem.isEmpty {
-                return dedup(String(stem.prefix(18)))
-            }
-        }
-
-        if !targets.isEmpty {
-            let genericFolders: Set<String> = ["downloads", "desktop", "documents", "下载", "桌面", "文稿", "users", ""]
-            var folderCounts: [String: Int] = [:]
-            for entry in targets {
-                let parent = ((entry.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-                if !genericFolders.contains(parent.lowercased()) {
-                    folderCounts[parent, default: 0] += 1
-                }
-            }
-            if let top = folderCounts.max(by: { $0.value < $1.value }),
-               top.value * 10 >= targets.count * 7 {
-                let cleanFolder = sanitize(top.key)
-                if !cleanFolder.isEmpty {
-                    return dedup("\(String(cleanFolder.prefix(14)))-\(mmdd)")
-                }
-            }
-
-            if let first = targets.first {
-                let stem = sanitize((first.name as NSString).deletingPathExtension)
-                let shortStem = String(stem.prefix(8))
-                if !shortStem.isEmpty {
-                    return dedup("\(shortStem)等\(targets.count)项-\(mmdd)")
-                }
-            }
-        }
-
-        return "历史归档-\(mmdd)-\(hhmm)"
+        return HistoryWorkspaceNameSuggester.suggest(
+            filterText: state.histFilterText,
+            targetPaths: targets.map { $0.path },
+            existingWorkspaceNames: Set(state.workspaces.map { $0.name })
+        )
     }
 
     private func save() {
@@ -959,5 +1118,186 @@ struct RenameDiskFileDialogView: View {
             state.renameDiskFile(oldPath: oldPath, newFileName: draft.name)
         }
         dismiss()
+    }
+}
+
+private final class ShortcutRecorderState: ObservableObject {
+    @Published var isRecording: Bool = false
+}
+
+private struct ShortcutRecorderField: View {
+    @Binding var shortcut: String
+    let placeholder: String
+    let pal: ThemePalette
+    let fontSize: CGFloat
+
+    @StateObject private var recorder = ShortcutRecorderState()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ZStack {
+                ShortcutRecorderBridge(
+                    shortcut: $shortcut,
+                    isRecording: $recorder.isRecording
+                )
+                HStack(spacing: 6) {
+                    Image(systemName: recorder.isRecording ? "record.circle" : "keyboard")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color(hex: recorder.isRecording ? pal.accent : pal.icon))
+                    Text(displayText)
+                        .font(.system(size: max(11.5, fontSize - 1.5), weight: .medium))
+                        .foregroundColor(Color(hex: recorder.isRecording ? pal.accentText : (shortcut.isEmpty ? pal.textMuted : pal.textStrong)))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .allowsHitTesting(false)
+            }
+            .frame(width: 190, height: 30)
+            .background(Color(hex: pal.bgElevated))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color(hex: recorder.isRecording ? pal.focusBorder : pal.border), lineWidth: recorder.isRecording ? 1.5 : 1)
+            )
+            .cornerRadius(6)
+
+            if !shortcut.isEmpty && !recorder.isRecording {
+                Button {
+                    shortcut = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color(hex: pal.textMuted))
+                }
+                .buttonStyle(.plain)
+                .help("清空并禁用快捷键")
+            }
+        }
+    }
+
+    private var displayText: String {
+        if recorder.isRecording {
+            return "请按下组合键... (Esc 取消)"
+        }
+        let trimmed = shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "禁用" || trimmed.lowercased() == "none" {
+            return placeholder
+        }
+        let formatted = HotkeyHelper.formatShortcut(trimmed)
+        return formatted == trimmed ? trimmed : "\(formatted)  (\(trimmed))"
+    }
+}
+
+private struct ShortcutRecorderBridge: NSViewRepresentable {
+    @Binding var shortcut: String
+    @Binding var isRecording: Bool
+
+    func makeNSView(context: Context) -> ShortcutRecorderNSView {
+        let v = ShortcutRecorderNSView()
+        v.onRecordingChanged = { rec in
+            DispatchQueue.main.async {
+                self.isRecording = rec
+            }
+        }
+        v.onShortcutCaptured = { str in
+            DispatchQueue.main.async {
+                self.shortcut = str
+                self.isRecording = false
+            }
+        }
+        return v
+    }
+
+    func updateNSView(_ nsView: ShortcutRecorderNSView, context: Context) {}
+}
+
+private final class ShortcutRecorderNSView: NSView {
+    var onRecordingChanged: ((Bool) -> Void)?
+    var onShortcutCaptured: ((String) -> Void)?
+    private var isRecording = false
+    private var localKeyMonitor: Any?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    deinit {
+        stopRecording()
+    }
+
+    private func startRecording() {
+        guard !isRecording else { return }
+        isRecording = true
+        GlobalHotkeyManager.suspendAll()
+        onRecordingChanged?(true)
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self, self.isRecording else { return event }
+            _ = self.handleKeyEvent(event)
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let m = localKeyMonitor {
+            NSEvent.removeMonitor(m)
+            localKeyMonitor = nil
+        }
+        guard isRecording else { return }
+        isRecording = false
+        GlobalHotkeyManager.resumeAll()
+        onRecordingChanged?(false)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            stopRecording()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        startRecording()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        stopRecording()
+        return super.resignFirstResponder()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isRecording else {
+            return super.performKeyEquivalent(with: event)
+        }
+        return handleKeyEvent(event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard isRecording else {
+            super.keyDown(with: event)
+            return
+        }
+        if !handleKeyEvent(event) {
+            super.keyDown(with: event)
+        }
+    }
+
+    private func handleKeyEvent(_ event: NSEvent) -> Bool {
+        if event.keyCode == 53 { // Esc
+            stopRecording()
+            window?.makeFirstResponder(nil)
+            return true
+        }
+        if event.keyCode == 51 || event.keyCode == 117 { // Backspace / Delete
+            stopRecording()
+            onShortcutCaptured?("")
+            window?.makeFirstResponder(nil)
+            return true
+        }
+        if let str = HotkeyHelper.formatEventToHotkeyString(event) {
+            stopRecording()
+            onShortcutCaptured?(str)
+            window?.makeFirstResponder(nil)
+            return true
+        }
+        return true
     }
 }

@@ -18,57 +18,66 @@ struct MainWindowView: View {
         let pal = state.palette
         VStack(spacing: 0) {
             topNavBar(pal: pal)
+                .layoutPriority(1)
+                .zIndex(10)
 
-            HStack(spacing: 0) {
-                if state.sidebarVisible {
-                    WorkspaceSidebarView(state: state)
-                        .frame(width: state.sidebarWidth)
+            if state.activeTab == .ai {
+                AIAssistantView(state: state)
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+                    .zIndex(0)
+            } else {
+                HStack(spacing: 0) {
+                    if state.sidebarVisible {
+                        WorkspaceSidebarView(state: state)
+                            .frame(width: state.sidebarWidth)
 
-                    // Draggable splitter handle (10px hit area)
-                    Rectangle()
-                        .fill(Color.clear)
-                        .frame(width: 10)
-                        .contentShape(Rectangle())
-                        .onHover { hovering in
-                            if hovering {
-                                NSCursor.resizeLeftRight.push()
-                            } else {
-                                NSCursor.pop()
+                        // Draggable splitter handle (10px hit area)
+                        Rectangle()
+                            .fill(Color.clear)
+                            .frame(width: 10)
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                if hovering {
+                                    NSCursor.resizeLeftRight.push()
+                                } else {
+                                    NSCursor.pop()
+                                }
                             }
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                .onChanged { value in
-                                    if local.dragStartWidth == nil {
-                                        local.dragStartWidth = state.sidebarWidth
+                            .gesture(
+                                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                    .onChanged { value in
+                                        if local.dragStartWidth == nil {
+                                            local.dragStartWidth = state.sidebarWidth
+                                        }
+                                        let base = local.dragStartWidth ?? state.sidebarWidth
+                                        let next = max(180, min(480, base + value.translation.width))
+                                        state.sidebarWidth = next
                                     }
-                                    let base = local.dragStartWidth ?? state.sidebarWidth
-                                    let next = max(180, min(480, base + value.translation.width))
-                                    state.sidebarWidth = next
-                                }
-                                .onEnded { _ in
-                                    local.dragStartWidth = nil
-                                    state.saveWindowGeometry()
-                                }
-                        )
-                }
+                                    .onEnded { _ in
+                                        local.dragStartWidth = nil
+                                        state.saveWindowGeometry()
+                                    }
+                            )
+                    }
 
-                ZStack {
-                    workspaceDetailCard(pal: pal)
-                        .opacity(state.activeTab == .workspaces ? 1 : 0)
-                        .allowsHitTesting(state.activeTab == .workspaces)
-                        .zIndex(state.activeTab == .workspaces ? 1 : 0)
+                    ZStack {
+                        workspaceDetailCard(pal: pal)
+                            .opacity(state.activeTab == .workspaces ? 1 : 0)
+                            .allowsHitTesting(state.activeTab == .workspaces)
+                            .zIndex(state.activeTab == .workspaces ? 1 : 0)
 
-                    historyDetailCard(pal: pal)
-                        .opacity(state.activeTab == .history ? 1 : 0)
-                        .allowsHitTesting(state.activeTab == .history)
-                        .zIndex(state.activeTab == .history ? 1 : 0)
+                        historyDetailCard(pal: pal)
+                            .opacity(state.activeTab == .history ? 1 : 0)
+                            .allowsHitTesting(state.activeTab == .history)
+                            .zIndex(state.activeTab == .history ? 1 : 0)
+                    }
+                    .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
 
             // Status Bar
             HStack {
@@ -147,6 +156,7 @@ struct MainWindowView: View {
 
             navTabButton(title: "工作区管理", tab: .workspaces, pal: pal)
             navTabButton(title: "最近历史", tab: .history, pal: pal)
+            navTabButton(title: "AI 助手", tab: .ai, pal: pal)
 
             Spacer()
 
@@ -345,6 +355,7 @@ struct MainWindowView: View {
                     onEditNotes: { state.openNoteEditor(for: $0) },
                     onRenameFile: { state.renameDiskFileTarget = $0 },
                     onJumpToWorkspace: { wsName, path in state.jumpToWorkspace(named: wsName, selectingPath: path) },
+                    onSendToAI: { state.sendFilesToAI($0) },
                     onTransferToWorkspace: { ws, paths, move in state.transferPaths(paths, toWorkspace: ws, move: move) },
                     onMoveToTrash: { state.moveToTrash($0) },
                     onHeaderClick: { col in state.toggleSortPreview(column: col) },
@@ -527,6 +538,7 @@ struct MainWindowView: View {
                 onPreviewSelected: { QuickLookCoordinator.shared.togglePreview(paths: $0) },
                 onEditNotes: { state.openNoteEditor(for: $0) },
                 onSaveAsNewWorkspace: { state.saveHistorySheetActive = true },
+                onSendToAI: { state.sendFilesToAI($0) },
                 onTransferToWorkspace: { ws, paths, _ in state.addPaths(paths, toWorkspace: ws) },
                 onMoveToTrash: { state.moveToTrash($0) },
                 onHeaderClick: nil,

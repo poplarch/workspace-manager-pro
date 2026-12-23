@@ -1,0 +1,557 @@
+import AppKit
+import SwiftUI
+import WorkspaceManagerCore
+
+final class QuickChatPanel: NSPanel {
+    var onEscapePressed: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscapePressed?()
+    }
+}
+
+final class QuickChatPanelController: NSObject, NSWindowDelegate {
+    private var panel: QuickChatPanel?
+    weak var appState: AppState?
+    private var isProgrammaticResize = false
+    private var lastExpandedState: Bool? = nil
+    private var outsideClickMonitor: Any?
+
+    init(appState: AppState) {
+        self.appState = appState
+        super.init()
+    }
+
+    deinit {
+        removeOutsideClickMonitor()
+    }
+
+    func toggle() {
+        if let p = panel, p.isVisible {
+            close()
+        } else {
+            show()
+        }
+    }
+
+    func show() {
+        guard let state = appState else { return }
+        let expanded = !state.ai.quickMessages.isEmpty || state.ai.quickStreaming || state.ai.quickError != nil
+        let hasAttachments = !state.ai.quickAttachments.isEmpty
+        if panel == nil {
+            let w = CGFloat(max(560, state.ai.config.quickChatWidth))
+            let h: CGFloat = expanded ? CGFloat(max(380, state.ai.config.quickChatHeight)) : (hasAttachments ? 218 : 168)
+            let p = QuickChatPanel(
+                contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+                styleMask: [.titled, .fullSizeContentView, .closable, .resizable, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.delegate = self
+            p.minSize = NSSize(width: 560, height: 168)
+            p.titleVisibility = .hidden
+            p.titlebarAppearsTransparent = true
+            p.isMovableByWindowBackground = true
+            p.level = .floating
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.standardWindowButton(.closeButton)?.isHidden = true
+            p.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            p.standardWindowButton(.zoomButton)?.isHidden = true
+            p.onEscapePressed = { [weak self] in
+                self?.close()
+            }
+            let view = QuickChatPanelView(
+                state: state,
+                onClose: { [weak self] in self?.close() },
+                onOpenInMain: { [weak self] in
+                    self?.close()
+                    state.ai.promoteQuickChatToMain()
+                    state.activeTab = .ai
+                    state.bringToFront()
+                },
+                onExpandedStateChanged: { [weak self] isExpanded in
+                    self?.updatePanelExpansion(isExpanded)
+                }
+            )
+            p.contentView = NSHostingView(rootView: view)
+            self.panel = p
+            self.lastExpandedState = expanded
+        }
+
+        if let p = panel {
+            updatePanelExpansion(expanded, animated: false)
+            let mouseLoc = NSEvent.mouseLocation
+            let activeScreen = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) }) ?? NSScreen.main
+            if let screen = activeScreen {
+                let vf = screen.visibleFrame
+                let x = vf.midX - p.frame.width / 2
+                let topMargin = min(170, vf.height * 0.15)
+                let topAnchor = vf.maxY - topMargin
+                let y = max(vf.minY + 24, topAnchor - p.frame.height)
+                p.setFrameOrigin(NSPoint(x: x, y: y))
+            }
+            p.orderFrontRegardless()
+            p.makeKeyAndOrderFront(nil)
+            state.quickChatFocusTrigger += 1
+            installOutsideClickMonitor()
+        }
+    }
+
+    func close() {
+        removeOutsideClickMonitor()
+        panel?.orderOut(nil)
+    }
+
+    private func installOutsideClickMonitor() {
+        removeOutsideClickMonitor()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self = self,
+                  let state = self.appState,
+                  state.ai.config.quickChatHideOnBlur,
+                  self.panel?.isVisible == true,
+                  !AttachmentPreviewPanelController.shared.isPanelVisible else { return }
+            DispatchQueue.main.async {
+                self.close()
+            }
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let m = outsideClickMonitor {
+            NSEvent.removeMonitor(m)
+            outsideClickMonitor = nil
+        }
+    }
+
+    private func updatePanelExpansion(_ expanded: Bool, animated: Bool = true) {
+        guard let p = panel, let state = appState else { return }
+        if lastExpandedState == expanded && animated { return }
+        lastExpandedState = expanded
+
+        let screen = p.screen ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetW = min(vf.width - 40, CGFloat(max(560, state.ai.config.quickChatWidth)))
+        let desiredExpandedH = CGFloat(max(380, state.ai.config.quickChatHeight))
+        let hasAttachments = !state.ai.quickAttachments.isEmpty
+        let targetH: CGFloat = expanded ? min(vf.height * 0.70, desiredExpandedH) : (hasAttachments ? 218 : 168)
+        var frame = p.frame
+        let topY = frame.maxY
+        frame.size = NSSize(width: targetW, height: targetH)
+        frame.origin.y = topY - targetH
+        if frame.minY < vf.minY + 20 {
+            frame.origin.y = vf.minY + 20
+        }
+        isProgrammaticResize = true
+        p.setFrame(frame, display: true, animate: animated)
+        isProgrammaticResize = false
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard !isProgrammaticResize,
+              let p = panel,
+              let state = appState,
+              lastExpandedState == true else { return }
+        state.ai.saveQuickChatPanelSize(width: Double(p.frame.width), height: Double(p.frame.height))
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let state = appState,
+              state.ai.config.quickChatHideOnBlur,
+              !AttachmentPreviewPanelController.shared.isPanelVisible else { return }
+        close()
+    }
+}
+
+private final class QuickChatLocalState: ObservableObject {
+    @Published var inputHeight: CGFloat = 24
+}
+
+struct QuickChatPanelView: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var ai: AIController
+    let onClose: () -> Void
+    let onOpenInMain: () -> Void
+    let onExpandedStateChanged: (Bool) -> Void
+
+    @StateObject private var local = QuickChatLocalState()
+
+    init(
+        state: AppState,
+        onClose: @escaping () -> Void,
+        onOpenInMain: @escaping () -> Void,
+        onExpandedStateChanged: @escaping (Bool) -> Void
+    ) {
+        self.state = state
+        self.ai = state.ai
+        self.onClose = onClose
+        self.onOpenInMain = onOpenInMain
+        self.onExpandedStateChanged = onExpandedStateChanged
+    }
+
+    var body: some View {
+        let pal = state.palette
+        let readFontSize = max(13.5, state.fontSize)
+        let isExpanded = !ai.quickMessages.isEmpty || ai.quickStreaming || ai.quickError != nil
+
+        VStack(spacing: 0) {
+            // Top bar: Search/Ask input
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color(hex: pal.accent))
+
+                MultilineChatInputView(
+                    text: $ai.quickPrompt,
+                    measuredHeight: $local.inputHeight,
+                    placeholder: "快速提问或继续追问（↩ 发送 · ⇧↩ 换行 · ⌘V 粘贴截图/文件 · Esc 关闭）...",
+                    fontSize: max(14.5, state.fontSize + 0.5),
+                    textColorHex: pal.textStrong,
+                    placeholderColorHex: pal.textMuted,
+                    minHeight: 24,
+                    maxHeight: 96,
+                    focusTrigger: state.quickChatFocusTrigger,
+                    onSubmit: {
+                        ai.sendQuickChat()
+                    },
+                    onEscape: {
+                        onClose()
+                    },
+                    onPasteFiles: { paths in
+                        ai.appendQuickAttachments(paths)
+                    }
+                )
+                .frame(height: local.inputHeight)
+
+                if ai.quickStreaming {
+                    Button {
+                        ai.stopQuickChat()
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(Color(hex: pal.danger))
+                    }
+                    .buttonStyle(.plain)
+                    .help("停止生成")
+                } else {
+                    Picker("", selection: Binding(
+                        get: { ai.config.defaultModelId },
+                        set: { ai.selectModel($0) }
+                    )) {
+                        ForEach(ai.availableModels) { m in
+                            Text(m.displayName).tag(m.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 175)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color(hex: pal.bgCard))
+
+            if !ai.quickAttachments.isEmpty {
+                FlowWrapChips(
+                    attachments: ai.quickAttachments,
+                    pal: pal,
+                    fontSize: state.fontSize,
+                    removable: true
+                ) { att in
+                    ai.removeQuickAttachment(att.id)
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .background(Color(hex: pal.bgCard))
+            }
+
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1)
+
+            // Body: Conversation stream or compact hint
+            ScrollViewReader { proxy in
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let err = ai.quickError {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(Color(hex: pal.danger))
+                                Text(err)
+                                    .font(.system(size: max(12.5, state.fontSize - 1)))
+                                    .foregroundColor(Color(hex: pal.danger))
+                                    .textSelection(.enabled)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(hex: pal.dangerBg))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.dangerBorder), lineWidth: 1))
+                            .cornerRadius(8)
+                        }
+
+                        if ai.quickMessages.isEmpty && !ai.quickStreaming && ai.quickError == nil {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Quick Chat · 替代 Alfred 快速问答（支持连续追问与拖拽调大窗口）")
+                                    .font(.system(size: max(12.5, state.fontSize - 1), weight: .semibold))
+                                    .foregroundColor(Color(hex: pal.text))
+                                Text("当前模型：\(ai.availableModels.first(where: { $0.id == ai.config.defaultModelId })?.displayName ?? ai.config.defaultModelId) · 思考深度：\(ai.config.thinkingLevel.displayName)")
+                                    .font(.system(size: max(11.5, state.fontSize - 2)))
+                                    .foregroundColor(Color(hex: pal.textSec))
+                                if ai.apiKey.isEmpty {
+                                    Text("尚未配置 Gemini API Key，请前往主界面「设置 → AI 与模型」填写。")
+                                        .font(.system(size: max(11.5, state.fontSize - 2)))
+                                        .foregroundColor(Color(hex: pal.danger))
+                                }
+                            }
+                            .padding(.top, 2)
+                        } else {
+                            ForEach(ai.quickMessages) { msg in
+                                Group {
+                                    if msg.role == .user {
+                                    HStack {
+                                        Spacer(minLength: 48)
+                                        VStack(alignment: .trailing, spacing: 6) {
+                                            if !msg.attachments.isEmpty {
+                                                FlowWrapChips(
+                                                    attachments: msg.attachments,
+                                                    pal: pal,
+                                                    fontSize: state.fontSize,
+                                                    removable: false
+                                                ) { _ in }
+                                            }
+                                            Text(msg.content)
+                                                .font(.system(size: readFontSize))
+                                                .foregroundColor(Color(hex: pal.textStrong))
+                                                .textSelection(.enabled)
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(Color(hex: pal.accentTint))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10)
+                                                .stroke(Color(hex: pal.accent).opacity(pal.isDark ? 0.45 : 0.30), lineWidth: 1)
+                                        )
+                                        .cornerRadius(10)
+                                    }
+                                } else {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        if !msg.thinking.isEmpty {
+                                            DisclosureGroup("思考过程") {
+                                                MarkdownTextView(
+                                                    text: msg.thinking,
+                                                    palette: pal,
+                                                    fontSize: max(12, readFontSize - 1.5),
+                                                    textColorHex: pal.textSec
+                                                )
+                                                .padding(.top, 4)
+                                            }
+                                            .font(.system(size: max(12, readFontSize - 1.5), weight: .medium))
+                                            .foregroundColor(Color(hex: pal.textSec))
+                                            .padding(8)
+                                            .background(Color(hex: pal.bgWin))
+                                            .cornerRadius(8)
+                                        }
+
+                                        if msg.content.isEmpty && ai.quickStreaming {
+                                            Text("正在思考...")
+                                                .font(.system(size: readFontSize))
+                                                .foregroundColor(Color(hex: pal.textSec))
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        } else {
+                                            MarkdownTextView(
+                                                text: msg.content,
+                                                palette: pal,
+                                                fontSize: readFontSize,
+                                                textColorHex: pal.isDark ? nil : "#2B3038"
+                                            )
+                                        }
+
+                                        if !msg.sources.isEmpty {
+                                            ScrollView(.horizontal, showsIndicators: false) {
+                                                HStack(spacing: 6) {
+                                                    ForEach(msg.sources) { src in
+                                                        if let url = URL(string: src.url) {
+                                                            Link(destination: url) {
+                                                                HStack(spacing: 4) {
+                                                                    Image(systemName: "globe")
+                                                                        .font(.system(size: 10))
+                                                                    Text(src.title)
+                                                                        .lineLimit(1)
+                                                                }
+                                                                .font(.system(size: 11))
+                                                                .foregroundColor(Color(hex: pal.accentText))
+                                                                .padding(.horizontal, 7)
+                                                                .padding(.vertical, 3)
+                                                                .background(Color(hex: pal.accentTint))
+                                                                .cornerRadius(5)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .padding(.top, 2)
+                                        }
+                                    }
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color(hex: pal.isDark ? pal.bgCard : "#FBFBF8"))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                                    .cornerRadius(10)
+
+                                    if msg.id == ai.quickMessages.last?.id && !ai.quickStreaming {
+                                        if ai.isGeneratingQuickFollowUps {
+                                            HStack(spacing: 6) {
+                                                ProgressView()
+                                                    .controlSize(.small)
+                                                    .scaleEffect(0.7)
+                                                Text("正在生成猜你想问...")
+                                                    .font(.system(size: max(11, state.fontSize - 2.5)))
+                                                    .foregroundColor(Color(hex: pal.textMuted))
+                                            }
+                                            .padding(.top, 4)
+                                        } else if !ai.quickFollowUpSuggestions.isEmpty {
+                                            FollowUpSuggestionsBar(
+                                                suggestions: ai.quickFollowUpSuggestions,
+                                                pal: pal,
+                                                fontSize: state.fontSize
+                                            ) { question, sendNow in
+                                                ai.applySuggestedQuestion(question, toQuickChat: true, sendImmediately: sendNow)
+                                                if !sendNow {
+                                                    state.quickChatFocusTrigger += 1
+                                                }
+                                            }
+                                            .padding(.top, 4)
+                                        }
+                                    }
+                                }
+                                }
+                                .id(msg.id)
+                            }
+                        }
+
+                        Color.clear.frame(height: 1).id("QC_BOTTOM")
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                    if !ai.quickMessages.isEmpty {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo("QC_BOTTOM", anchor: .bottom)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(Color(hex: pal.textSec))
+                                .padding(7)
+                                .background(Color(hex: pal.bgCard).opacity(0.95))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(hex: pal.border), lineWidth: 1))
+                                .cornerRadius(14)
+                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(12)
+                        .help("回到底部")
+                    }
+                }
+                .onChange(of: ai.quickMessages.count) { _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        guard let userMsgId = ai.quickMessages.last(where: { $0.role == .user })?.id else { return }
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(userMsgId, anchor: .top)
+                        }
+                    }
+                }
+            }
+            .background(Color(hex: pal.isDark ? pal.bgWin : "#F4F5F6"))
+
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1)
+
+            // Footer
+            HStack(spacing: 10) {
+                Picker("思考", selection: Binding(
+                    get: { ai.config.thinkingLevel },
+                    set: { ai.setThinkingLevel($0) }
+                )) {
+                    ForEach(ThinkingLevel.allCases) { lvl in
+                        Text("思考: \(lvl.displayName)").tag(lvl)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 96)
+
+                Button {
+                    ai.setWebSearchEnabled(!ai.config.webSearchEnabled)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 11))
+                        Text("联网")
+                            .font(.system(size: 12, weight: ai.config.webSearchEnabled ? .semibold : .regular))
+                    }
+                    .foregroundColor(Color(hex: ai.config.webSearchEnabled ? pal.accentText : pal.textSec))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(hex: ai.config.webSearchEnabled ? pal.accentTint : pal.bgWin))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(Color(hex: ai.config.webSearchEnabled ? pal.accent : pal.borderLight).opacity(ai.config.webSearchEnabled ? 0.5 : 1), lineWidth: 1)
+                    )
+                    .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
+                .help("开启或关闭 Google 联网搜索")
+
+                Spacer()
+
+                if !ai.quickMessages.isEmpty {
+                    Button("清空") {
+                        ai.clearQuickChat()
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                }
+
+                if let lastReply = ai.quickMessages.last(where: { $0.role == .assistant && !$0.content.isEmpty })?.content {
+                    Button("复制富文本") {
+                        MarkdownClipboardHelper.copyRichText(lastReply, fontSize: max(13.5, state.fontSize))
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+
+                    Button("复制 Markdown") {
+                        MarkdownClipboardHelper.copyMarkdown(lastReply)
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                }
+
+                Button("在主窗口继续") {
+                    onOpenInMain()
+                }
+                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12, height: 26))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(hex: pal.bgCard))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(hex: pal.bgWin))
+        .ignoresSafeArea(.container, edges: .top)
+        .preferredColorScheme(pal.isDark ? .dark : .light)
+        .onAppear {
+            DispatchQueue.main.async {
+                state.quickChatFocusTrigger += 1
+            }
+        }
+        .onChange(of: isExpanded) { expanded in
+            onExpandedStateChanged(expanded)
+        }
+        .onChange(of: ai.quickAttachments.isEmpty) { _ in
+            onExpandedStateChanged(isExpanded)
+        }
+    }
+}

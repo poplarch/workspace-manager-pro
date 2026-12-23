@@ -6,11 +6,14 @@ cd "$ROOT_DIR"
 
 APP_NAME="工作区管理器 Pro"
 BUNDLE_ID="com.yangfan.workspacemanager.pro"
-VERSION="${1:-${APP_VERSION:-1.0.0}}"
+VERSION="${1:-${APP_VERSION:-1.1.0}}"
 VERSION="${VERSION#v}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 DMG_PATH="$DIST_DIR/WorkspaceManagerPro-v${VERSION}-macOS-universal.dmg"
+
+echo "==> Running automated test suites..."
+swift run --build-system native WorkspaceManagerCoreTestRunner
 
 echo "==> Building Release universal binary (arm64 + x86_64) for macOS 13.0+..."
 swift build --build-system native -c release --product WorkspaceManagerPro --arch arm64
@@ -32,6 +35,12 @@ chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
 if [ -f "$ROOT_DIR/Resources/app_icon.icns" ]; then
   cp "$ROOT_DIR/Resources/app_icon.icns" "$APP_BUNDLE/Contents/Resources/app_icon.icns"
+fi
+if [ -f "$ROOT_DIR/Resources/mermaid.min.js" ]; then
+  cp "$ROOT_DIR/Resources/mermaid.min.js" "$APP_BUNDLE/Contents/Resources/mermaid.min.js"
+fi
+if [ -d "$ROOT_DIR/Resources/katex" ]; then
+  cp -R "$ROOT_DIR/Resources/katex" "$APP_BUNDLE/Contents/Resources/katex"
 fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF

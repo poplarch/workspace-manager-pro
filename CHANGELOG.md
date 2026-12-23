@@ -1,5 +1,20 @@
 # 更新日志 (Changelog)
 
+## v1.1.0 (2026-12-23)
+
+- **原生 AI 助手（Google Gemini）**：
+  - 新增「AI 助手」主标签页与独立 **Quick Chat 全局快速提问浮窗**（默认 `Ctrl+Alt+Space`，不弹主窗口、可配置失焦隐藏），支持流式输出、停止生成、模型按置顶与使用频率排序、思考深度（低 / 中 / 高）切换与思考过程折叠展示。
+  - 支持 **Google 联网搜索** 与引用来源胶囊、Gemini API Key macOS 钥匙串（Keychain）安全存储、自定义 API Base URL、AI 专用代理（HTTP / SOCKS5）及可调请求超时（30~600s）。
+- **多模态工作区上下文分析**：
+  - 支持一键挂载当前工作区全部文件、拖拽或 `⌘V` 直接粘贴剪贴板图片与文件作为上下文附件，离线提取 PDF、Word/Excel/PPT、代码与纯文本内容，并提供附件缩略图与原生 Quick Look 预览。
+- **完整富媒体 Markdown 渲染**：
+  - 支持离线 KaTeX 数学公式（`$$...$$`、`\[...\]` 块级渲染与行内公式）、Mermaid 流程图/时序图（含流式输出防抖与源码切换）、GitHub 风格代码语法高亮、GFM 任务列表与删除线、Callout 提示框（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`）、`<details>` 折叠块、交互式脚注、表格列宽自适应，以及 YouTube / Bilibili 视频预览卡片与内嵌浮窗播放。
+- **智能续问与高效会话流**：
+  - 支持回答结束后自动生成「猜你想问」建议（点击替换/追加与会话级持久化、`⌘` 点击直接发送）、会话归档/置顶/重命名/搜索、快捷键 `↑ / ↓`（输入区可用 `⌥⌘↑/↓`，展开归档后可穿透切换）及按住 `⌘` 浮现 `⌘1~⌘9` 快速切换会话，支持一键复制 Markdown / 富文本。
+- **工程重构、性能优化与自动化测试**：
+  - 抽取 `MarkdownCore`、`HistoryWorkspaceNameSuggester` 等纯核心逻辑至 `WorkspaceManagerCore`，拆分为 5 大模块化自动化测试套件（`CoreUtils`、`RepositoryAndFiles`、`AIStoreAndModels`、`MarkdownAndMedia`、`AppKitSmoke`）并接入构建脚本门禁。
+  - 新增 `MarkdownParser` 与 `CodeSyntaxHighlighter` 线程安全 LRU/NSCache 缓存，显著降低 AI 流式输出与长对话滚动重绘开销，并消除全部 Swift 编译警告。
+
 ## v1.0.0 (2026-12-18)
 
 - **MacOS 原生版本**：基于 SwiftUI + AppKit 1:1 复刻，原生支持 Apple Silicon (`arm64`) 与 Intel (`x86_64`) 通用二进制，完全兼容 PyQt5 版工作区数据与配置。

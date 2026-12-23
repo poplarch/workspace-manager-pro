@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.0.0"
+public let APP_VERSION = "1.1.0"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,17 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.1.0",
+        date: "2026-12-23",
+        items: [
+            "原生 AI 助手（Google Gemini）：内置多会话工作台与独立 Quick Chat 全局浮窗（默认 Ctrl+Alt+Space），支持思考过程展示与低/中/高推理深度切换、Google 联网搜索引用来源、API Key 钥匙串安全存储、自定义 Base URL 与 HTTP/SOCKS5 专用代理。",
+            "多模态工作区上下文分析：支持一键挂载当前工作区全部文件、拖拽或 ⌘V 直接粘贴剪贴板图片与文件、离线解析 PDF/Office/代码/纯文本并支持附件缩略图与 Quick Look 预览。",
+            "完整富媒体 Markdown 渲染：支持离线 KaTeX 数学公式（块级/行内）、Mermaid 流程图与时序图（含流式渲染防抖）、GitHub 风格代码语法高亮、GFM 任务列表与删除线、Callout 提示框、折叠详情块与交互式脚注、表格列宽自适应、YouTube / Bilibili 视频预览卡片与内嵌浮窗播放。",
+            "智能续问与高效会话流：支持自动生成「猜你想问」建议（点击替换/追加与持久化）、会话归档/置顶/重命名/搜索、↑/↓ 切换会话、按住 ⌘ 显示 1~9 快捷切换角标，以及复制 Markdown / 富文本。",
+            "工程质量与测试保障：拆分为 5 大模块化自动化测试套件（核心工具、工作区仓库、AI 存储、Markdown 富媒体与 AppKit 冒烟测试），并优化流式 Markdown 解析与代码高亮缓存性能。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.0.0",
         date: "2026-12-16",
@@ -322,4 +333,91 @@ public struct AppConfig: Equatable {
     public var logLevel: String = "silent"
 
     public init() {}
+}
+
+public enum HistoryWorkspaceNameSuggester {
+    public static func suggest(
+        filterText: String,
+        targetPaths: [String],
+        existingWorkspaceNames: Set<String>,
+        now: Date = Date()
+    ) -> String {
+        let dfDay = DateFormatter()
+        dfDay.dateFormat = "MMdd"
+        let mmdd = dfDay.string(from: now)
+        let dfTime = DateFormatter()
+        dfTime.dateFormat = "HHmm"
+        let hhmm = dfTime.string(from: now)
+
+        func sanitize(_ raw: String) -> String {
+            let invalid = CharacterSet(charactersIn: "/\\:*?\"<>|")
+            return raw.components(separatedBy: invalid).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        func dedup(_ base: String) -> String {
+            let clean = sanitize(base)
+            guard !clean.isEmpty else { return "历史归档-\(mmdd)-\(hhmm)" }
+            if !existingWorkspaceNames.contains(clean) {
+                return clean
+            }
+            return "\(clean)-\(hhmm)"
+        }
+
+        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            let tokens = q.split { $0 == " " || $0 == "|" }.map(String.init)
+            for tok in tokens {
+                if tok.hasPrefix("!") { continue }
+                if tok.lowercased().hasPrefix("ext:") {
+                    let ext = sanitize(String(tok.dropFirst(4)).split(separator: ",").first.map(String.init) ?? "")
+                    if !ext.isEmpty {
+                        return dedup("\(String(ext.prefix(10)))归档-\(mmdd)")
+                    }
+                } else {
+                    let rawTok = tok.lowercased().hasPrefix("path:") ? String(tok.dropFirst(5)) : tok
+                    let cleanTok = sanitize(rawTok)
+                    if !cleanTok.isEmpty {
+                        return dedup("\(String(cleanTok.prefix(12)))-\(mmdd)")
+                    }
+                }
+            }
+        }
+
+        if targetPaths.count == 1, let only = targetPaths.first {
+            let name = (only as NSString).lastPathComponent
+            let stem = sanitize((name as NSString).deletingPathExtension)
+            if !stem.isEmpty {
+                return dedup(String(stem.prefix(18)))
+            }
+        }
+
+        if !targetPaths.isEmpty {
+            let genericFolders: Set<String> = ["downloads", "desktop", "documents", "下载", "桌面", "文稿", "users", ""]
+            var folderCounts: [String: Int] = [:]
+            for path in targetPaths {
+                let parent = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+                if !genericFolders.contains(parent.lowercased()) {
+                    folderCounts[parent, default: 0] += 1
+                }
+            }
+            if let top = folderCounts.max(by: { $0.value < $1.value }),
+               top.value * 10 >= targetPaths.count * 7 {
+                let cleanFolder = sanitize(top.key)
+                if !cleanFolder.isEmpty {
+                    return dedup("\(String(cleanFolder.prefix(14)))-\(mmdd)")
+                }
+            }
+
+            if let first = targetPaths.first {
+                let name = (first as NSString).lastPathComponent
+                let stem = sanitize((name as NSString).deletingPathExtension)
+                let shortStem = String(stem.prefix(8))
+                if !shortStem.isEmpty {
+                    return dedup("\(shortStem)等\(targetPaths.count)项-\(mmdd)")
+                }
+            }
+        }
+
+        return "历史归档-\(mmdd)-\(hhmm)"
+    }
 }

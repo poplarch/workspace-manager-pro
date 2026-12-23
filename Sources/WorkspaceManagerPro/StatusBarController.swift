@@ -71,6 +71,18 @@ final class StatusBarController: NSObject {
         )
         menu.addItem(toggleItem)
 
+        let aiHK = appState.ai.config.quickChatHotkey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedAIHK = Self.parseMenuShortcut(aiHK)
+        let quickChatItem = MenuHelper.item(
+            "快速提问 (AI)",
+            symbol: "sparkles",
+            target: self,
+            action: #selector(handleToggleQuickChat),
+            keyEquivalent: parsedAIHK?.key ?? "",
+            modifiers: parsedAIHK?.mods ?? []
+        )
+        menu.addItem(quickChatItem)
+
         menu.addItem(.separator())
 
         let hasPinned = appState.workspaces.contains { $0.isPinned }
@@ -213,6 +225,10 @@ final class StatusBarController: NSObject {
 
     @objc private func handleToggleMain() {
         appState?.toggleMainWindow()
+    }
+
+    @objc private func handleToggleQuickChat() {
+        appState?.quickChatController?.toggle()
     }
 
     @objc private func handleLaunchWorkspace(_ sender: NSMenuItem) {

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WorkspaceManagerCore
 
 final class QuickChatPanel: NSPanel {
@@ -39,6 +40,9 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
 
     func show() {
         guard let state = appState else { return }
+        Task { @MainActor in
+            WebKitWarmup.warmUpIfNeeded()
+        }
         let expanded = !state.ai.quickMessages.isEmpty || state.ai.quickStreaming || state.ai.quickError != nil
         let hasAttachments = !state.ai.quickAttachments.isEmpty
         if panel == nil {
@@ -108,13 +112,17 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
     private func installOutsideClickMonitor() {
         removeOutsideClickMonitor()
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self = self,
-                  let state = self.appState,
-                  state.ai.config.quickChatHideOnBlur,
-                  self.panel?.isVisible == true,
-                  !AttachmentPreviewPanelController.shared.isPanelVisible else { return }
             DispatchQueue.main.async {
-                self.close()
+                MainActor.assumeIsolated {
+                    guard let self = self,
+                          let state = self.appState,
+                          state.ai.config.quickChatHideOnBlur,
+                          self.panel?.isVisible == true,
+                          !AttachmentPreviewPanelController.shared.isPanelVisible,
+                          !MermaidPreviewPanelController.shared.isPanelVisible,
+                          !MediaPlayerPanelController.shared.isPanelVisible else { return }
+                    self.close()
+                }
             }
         }
     }
@@ -160,13 +168,37 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         guard let state = appState,
               state.ai.config.quickChatHideOnBlur,
-              !AttachmentPreviewPanelController.shared.isPanelVisible else { return }
+              !AttachmentPreviewPanelController.shared.isPanelVisible,
+              !MermaidPreviewPanelController.shared.isPanelVisible,
+              !MediaPlayerPanelController.shared.isPanelVisible else { return }
         close()
     }
 }
 
 private final class QuickChatLocalState: ObservableObject {
     @Published var inputHeight: CGFloat = 24
+    @Published var isDropTargeted: Bool = false
+    @Published var isAtTop: Bool = true
+    @Published var isAtBottom: Bool = true
+    @Published var showJumpControls: Bool = false
+    @Published var isHoveringJumpButtons: Bool = false
+    @Published var hoveredJumpButton: String? = nil
+    var jumpHideWorkItem: DispatchWorkItem? = nil
+
+    func triggerJumpControlsAutoHide() {
+        jumpHideWorkItem?.cancel()
+        if !showJumpControls {
+            showJumpControls = true
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.isHoveringJumpButtons else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                self.showJumpControls = false
+            }
+        }
+        jumpHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+    }
 }
 
 struct QuickChatPanelView: View {
@@ -275,6 +307,7 @@ struct QuickChatPanelView: View {
                 ZStack(alignment: .bottomTrailing) {
                     ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 12) {
+                        Color.clear.frame(height: 1).id("QC_TOP")
                         if let err = ai.quickError {
                             HStack(spacing: 8) {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -436,26 +469,112 @@ struct QuickChatPanelView: View {
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        ScrollPositionBridge(
+                            onAttachScrollView: { _ in },
+                            onScrollChanged: { y, atBottom in
+                                let atTop = y <= 24
+                                if local.isAtTop != atTop { local.isAtTop = atTop }
+                                if local.isAtBottom != atBottom { local.isAtBottom = atBottom }
+                                local.triggerJumpControlsAutoHide()
+                            },
+                            onScrollUp: {},
+                            onDocumentHeightChanged: {}
+                        )
+                    )
                 }
 
                     if !ai.quickMessages.isEmpty {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                proxy.scrollTo("QC_BOTTOM", anchor: .bottom)
+                        let showTopBtn = !local.isAtTop && (local.showJumpControls || local.isHoveringJumpButtons)
+                        let showBottomBtn = !local.isAtBottom && (local.showJumpControls || local.isHoveringJumpButtons)
+
+                        if showTopBtn || showBottomBtn {
+                            VStack(alignment: .trailing, spacing: 8) {
+                                if showTopBtn {
+                                    HStack(spacing: 6) {
+                                        if local.hoveredJumpButton == "top" {
+                                            Text("回到顶部")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundColor(Color(hex: pal.textStrong))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(Color(hex: pal.bgCard).opacity(0.96))
+                                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                                .cornerRadius(6)
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                                .allowsHitTesting(false)
+                                                .transition(.opacity)
+                                        }
+                                        Button {
+                                            withAnimation(.easeOut(duration: 0.2)) {
+                                                proxy.scrollTo("QC_TOP", anchor: .top)
+                                            }
+                                        } label: {
+                                            Image(systemName: "arrow.up.to.line")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(Color(hex: local.hoveredJumpButton == "top" ? pal.accentText : pal.textSec))
+                                                .frame(width: 28, height: 28)
+                                                .background(Color(hex: pal.bgCard).opacity(0.94))
+                                                .overlay(Circle().stroke(Color(hex: local.hoveredJumpButton == "top" ? pal.accent : pal.border), lineWidth: 1))
+                                                .clipShape(Circle())
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .onHover { hovering in
+                                            local.hoveredJumpButton = hovering ? "top" : (local.hoveredJumpButton == "top" ? nil : local.hoveredJumpButton)
+                                        }
+                                        .help("回到顶部")
+                                    }
+                                }
+
+                                if showBottomBtn {
+                                    HStack(spacing: 6) {
+                                        if local.hoveredJumpButton == "bottom" {
+                                            Text("回到底部")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundColor(Color(hex: pal.textStrong))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(Color(hex: pal.bgCard).opacity(0.96))
+                                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                                .cornerRadius(6)
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                                .allowsHitTesting(false)
+                                                .transition(.opacity)
+                                        }
+                                        Button {
+                                            withAnimation(.easeOut(duration: 0.2)) {
+                                                proxy.scrollTo("QC_BOTTOM", anchor: .bottom)
+                                            }
+                                        } label: {
+                                            Image(systemName: "arrow.down.to.line")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(Color(hex: local.hoveredJumpButton == "bottom" ? pal.accentText : pal.textSec))
+                                                .frame(width: 28, height: 28)
+                                                .background(Color(hex: pal.bgCard).opacity(0.94))
+                                                .overlay(Circle().stroke(Color(hex: local.hoveredJumpButton == "bottom" ? pal.accent : pal.border), lineWidth: 1))
+                                                .clipShape(Circle())
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .onHover { hovering in
+                                            local.hoveredJumpButton = hovering ? "bottom" : (local.hoveredJumpButton == "bottom" ? nil : local.hoveredJumpButton)
+                                        }
+                                        .help("回到底部")
+                                    }
+                                }
                             }
-                        } label: {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundColor(Color(hex: pal.textSec))
-                                .padding(7)
-                                .background(Color(hex: pal.bgCard).opacity(0.95))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(hex: pal.border), lineWidth: 1))
-                                .cornerRadius(14)
-                                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                            .onHover { hovering in
+                                local.isHoveringJumpButtons = hovering
+                                if !hovering {
+                                    local.hoveredJumpButton = nil
+                                    local.triggerJumpControlsAutoHide()
+                                }
+                            }
+                            .padding(.trailing, 24)
+                            .padding(.bottom, 16)
+                            .transition(.opacity)
                         }
-                        .buttonStyle(.plain)
-                        .padding(12)
-                        .help("回到底部")
                     }
                 }
                 .onChange(of: ai.quickMessages.count) { _ in
@@ -540,8 +659,16 @@ struct QuickChatPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(hex: pal.bgWin))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color(hex: pal.accent), lineWidth: local.isDropTargeted ? 2 : 0)
+        )
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(pal.isDark ? .dark : .light)
+        .onDrop(of: [UTType.fileURL], isTargeted: $local.isDropTargeted) { providers in
+            handleFileDrop(providers: providers)
+            return true
+        }
         .onAppear {
             DispatchQueue.main.async {
                 state.quickChatFocusTrigger += 1
@@ -552,6 +679,26 @@ struct QuickChatPanelView: View {
         }
         .onChange(of: ai.quickAttachments.isEmpty) { _ in
             onExpandedStateChanged(isExpanded)
+        }
+    }
+
+    private func handleFileDrop(providers: [NSItemProvider]) {
+        for provider in providers {
+            guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { continue }
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                var url: URL?
+                if let data = item as? Data {
+                    url = URL(dataRepresentation: data, relativeTo: nil)
+                } else if let direct = item as? URL {
+                    url = direct
+                } else if let str = item as? String {
+                    url = URL(string: str)
+                }
+                guard let path = url?.path else { return }
+                DispatchQueue.main.async {
+                    ai.appendQuickAttachments([path])
+                }
+            }
         }
     }
 }

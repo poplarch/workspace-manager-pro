@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.1.0"
+public let APP_VERSION = "1.1.1"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,16 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.1.1",
+        date: "2026-12-23",
+        items: [
+            "修复 Quick Chat 流式输出 Mermaid 图表时因早期分片渲染失败而回退显示源码的问题（保持 WebView 常驻挂载、为初始化接入防抖并隔离过期渲染回调）。",
+            "为 Quick Chat 浮窗补齐与主窗口一致的右下角自动隐藏「回到顶部 / 回到底部」双跳转按钮，支持滚动显现、静止自动淡出与悬停提示。",
+            "修复在 Quick Chat 中打开 Mermaid 放大预览或视频浮窗时触发主浮窗失焦收起的问题，并支持直接拖拽文件到 Quick Chat 面板作为附件。",
+            "补充中英双语 README 文档（README.md / README.en.md）与语言快速切换。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.1.0",
         date: "2026-12-23",

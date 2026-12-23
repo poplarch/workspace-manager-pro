@@ -2297,7 +2297,7 @@ private struct QuestionOffsetsPreferenceKey: PreferenceKey {
     }
 }
 
-private struct ScrollPositionBridge: NSViewRepresentable {
+struct ScrollPositionBridge: NSViewRepresentable {
     let onAttachScrollView: (NSScrollView) -> Void
     let onScrollChanged: (CGFloat, Bool) -> Void
     let onScrollUp: () -> Void

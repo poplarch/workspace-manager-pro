@@ -307,21 +307,23 @@ struct MermaidDiagramCardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(Color(hex: palette.isDark ? "#12151B" : "#F8F9FB"))
-            } else {
-                let cachedHeight = MermaidSVGCache.get(code: code, isDark: palette.isDark)?.height
-                MermaidWebView(
-                    code: code,
-                    isDark: palette.isDark,
-                    onHeightChanged: { h in
-                        state.renderedHeight = max(120, min(2400, h))
-                    },
-                    onRenderFailed: { failed in
-                        state.renderFailed = failed
-                    }
-                )
-                .frame(height: cachedHeight.map { max(120, min(2400, $0)) } ?? state.renderedHeight)
-                .background(Color(hex: palette.isDark ? "#12151B" : "#FFFFFF"))
             }
+
+            let cachedHeight = MermaidSVGCache.get(code: code, isDark: palette.isDark)?.height
+            MermaidWebView(
+                code: code,
+                isDark: palette.isDark,
+                onHeightChanged: { h in
+                    state.renderedHeight = max(120, min(2400, h))
+                },
+                onRenderFailed: { failed in
+                    state.renderFailed = failed
+                }
+            )
+            .frame(height: (state.showSource || state.renderFailed) ? 0 : (cachedHeight.map { max(120, min(2400, $0)) } ?? state.renderedHeight))
+            .opacity((state.showSource || state.renderFailed) ? 0 : 1)
+            .clipped()
+            .background(Color(hex: palette.isDark ? "#12151B" : "#FFFFFF"))
         }
         .onChange(of: code) { _ in
             if state.renderFailed {
@@ -398,7 +400,9 @@ private struct MermaidWebView: NSViewRepresentable {
         let webView = PassThroughScrollWKWebView(frame: .zero, configuration: cfg)
         webView.setValue(false, forKey: "drawsBackground")
         context.coordinator.webView = webView
-        loadHTML(into: webView, context: context)
+        context.coordinator.scheduleLoad(code: code, isDark: isDark) {
+            loadHTML(into: webView, context: context)
+        }
         return webView
     }
 
@@ -529,8 +533,12 @@ private struct MermaidWebView: NSViewRepresentable {
     }
 
     private func loadHTML(into webView: WKWebView, context: Context) {
-        context.coordinator.lastCode = code
-        context.coordinator.lastIsDark = isDark
+        let codeSnapshot = code
+        let isDarkSnapshot = isDark
+        context.coordinator.lastCode = codeSnapshot
+        context.coordinator.lastIsDark = isDarkSnapshot
+        context.coordinator.activeRenderID += 1
+        let renderID = context.coordinator.activeRenderID
 
         let bgHex = isDark ? "#12151B" : "#FFFFFF"
         let extraCSS = Self.mermaidExtraCSS(isDark: isDark)
@@ -614,10 +622,10 @@ private struct MermaidWebView: NSViewRepresentable {
             document.getElementById('diagram').innerHTML = svg;
             requestAnimationFrame(() => {
               const h = Math.ceil(document.body.scrollHeight);
-              window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'height', value: h, svg: svg });
+              window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'height', value: h, svg: svg, renderID: \(renderID) });
             });
           } catch (e) {
-            window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'error' });
+            window.webkit.messageHandlers.mermaidBridge.postMessage({ type: 'error', renderID: \(renderID) });
           }
         })();
         </script>
@@ -632,6 +640,7 @@ private struct MermaidWebView: NSViewRepresentable {
         weak var webView: WKWebView?
         var lastCode: String = ""
         var lastIsDark: Bool = false
+        var activeRenderID: Int = 0
         private var pendingWork: DispatchWorkItem?
 
         init(_ parent: MermaidWebView) {
@@ -640,6 +649,9 @@ private struct MermaidWebView: NSViewRepresentable {
 
         func scheduleLoad(code: String, isDark: Bool, action: @escaping () -> Void) {
             pendingWork?.cancel()
+            activeRenderID += 1
+            lastCode = code
+            lastIsDark = isDark
             if MermaidSVGCache.get(code: code, isDark: isDark) != nil {
                 action()
                 return
@@ -652,9 +664,13 @@ private struct MermaidWebView: NSViewRepresentable {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String else { return }
-            let code = parent.code
-            let isDark = parent.isDark
+            let msgRenderID = dict["renderID"] as? Int
             DispatchQueue.main.async {
+                if let rid = msgRenderID, rid != self.activeRenderID {
+                    return
+                }
+                let code = self.parent.code
+                let isDark = self.parent.isDark
                 if type == "height", let val = dict["value"] as? Double {
                     let h = CGFloat(val)
                     if let svg = dict["svg"] as? String, !svg.isEmpty {
@@ -781,6 +797,10 @@ final class MediaPlayerPanelController: NSObject, NSWindowDelegate {
     private var webView: WKWebView?
     private var titleLabel: NSTextField?
     private var currentURL: URL?
+
+    var isPanelVisible: Bool {
+        panel?.isVisible == true
+    }
 
     func play(media: ParsedMediaLink) {
         currentURL = URL(string: media.originalURL)
@@ -1331,6 +1351,10 @@ final class MermaidPreviewPanelController: NSObject, NSWindowDelegate {
     private weak var webView: WKWebView?
     private weak var zoomLabel: NSTextField?
     private var zoomScale: CGFloat = 1.0
+
+    var isPanelVisible: Bool {
+        window?.isVisible == true
+    }
 
     func show(code: String, palette: ThemePalette) {
         let win: NSWindow

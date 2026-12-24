@@ -402,7 +402,32 @@ public final class WorkspaceRepository {
     // MARK: - Sessions/*.txt Load & Save
 
     public func loadFileList(url: URL) -> [String] {
-        guard let raw = try? Data(contentsOf: url) else { return [] }
+        switch inspectFileList(url: url) {
+        case .paths(let paths):
+            return paths
+        case .missing, .unreadable:
+            return []
+        }
+    }
+
+    /// Distinguishes a session list that is not on disk from one that cannot be read.
+    /// Callers of `loadFileList` still treat both as an empty list until they opt in.
+    public func inspectFileList(url: URL) -> SessionFileLoad {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            return .missing
+        }
+        if isDir.boolValue {
+            return .unreadable
+        }
+        guard let raw = try? Data(contentsOf: url) else {
+            return .unreadable
+        }
+        return .paths(Self.decodePathList(raw))
+    }
+
+    static func decodePathList(_ raw: Data) -> [String] {
         let text: String
         if raw.starts(with: [0xFF, 0xFE]) || raw.starts(with: [0xFE, 0xFF]) {
             text = String(data: raw, encoding: .utf16) ?? String(decoding: raw, as: UTF8.self)

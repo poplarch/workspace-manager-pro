@@ -73,6 +73,45 @@ enum RepositoryAndFilesTests {
                 [],
                 "missing session file loads as an empty list"
             )
+            expectEqual(
+                reloaded.inspectFileList(url: tmp.appendingPathComponent("missing-session.txt")),
+                .missing,
+                "inspect distinguishes a missing session file"
+            )
+
+            let emptyURL = reloaded.sessionDir.appendingPathComponent("empty.txt")
+            try Data().write(to: emptyURL)
+            expectEqual(
+                reloaded.inspectFileList(url: emptyURL),
+                .paths([]),
+                "an existing empty file is an empty path list, not missing"
+            )
+
+            let notAFile = tmp.appendingPathComponent("not-a-list")
+            try FileManager.default.createDirectory(at: notAFile, withIntermediateDirectories: true)
+            expectEqual(
+                reloaded.inspectFileList(url: notAFile),
+                .unreadable,
+                "a directory is unreadable, not an empty workspace"
+            )
+
+            let protected = reloaded.sessionDir.appendingPathComponent("protected.txt")
+            let protectedBody = Data("/tmp/keep.txt\n".utf8)
+            try protectedBody.write(to: protected)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: protected.path)
+            expectEqual(
+                reloaded.inspectFileList(url: protected),
+                .unreadable,
+                "unreadable session file is not reported as empty"
+            )
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: protected.path)
+            expectEqual(try Data(contentsOf: protected), protectedBody, "inspect does not modify the session file")
+
+            if case .paths(let inspected) = reloaded.inspectFileList(url: wsURL) {
+                expectEqual(inspected, [doc.path, pdf.path], "inspect returns the same paths as a readable list")
+            } else {
+                expect(false, "readable session file should load as paths")
+            }
 
             try Data("/tmp/recent.txt\n".utf8).write(to: reloaded.autosaveFile)
             reloaded.saveFileList(url: reloaded.wsURL("Keep"), paths: ["/tmp/keep.txt"])

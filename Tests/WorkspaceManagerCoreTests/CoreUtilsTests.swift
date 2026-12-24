@@ -15,9 +15,11 @@ enum CoreUtilsTests {
             let f1 = tmp.appendingPathComponent("项目周报.docx")
             let f2 = tmp.appendingPathComponent("财务报表.xlsx")
             let f3 = tmp.appendingPathComponent("design_spec.md")
+            let pdfPath = tmp.appendingPathComponent("报告.pdf").path
             try Data("hello".utf8).write(to: f1)
             try Data("world".utf8).write(to: f2)
             try Data("# spec".utf8).write(to: f3)
+            try Data("%PDF-1.1".utf8).write(to: URL(fileURLWithPath: pdfPath))
 
             let e1 = FileEntry.fromPath(f1.path, note: "已完成")
             let e2 = FileEntry.fromPath(f2.path, note: "待审核")
@@ -35,6 +37,35 @@ enum CoreUtilsTests {
             expect(e2.matchScore(query: "周报|财务") > 0, "OR operator")
             expect(e3.matchScore(query: "design") > 0, "ASCII substring match")
             expect(e1.matchScore(query: "项目周报") > e1.matchScore(query: "xmzb"), "exact name outranks initials")
+
+            expect(e1.matchScore(query: "项目 周报") > 0, "AND matches when every plain token hits")
+            expectEqual(e1.matchScore(query: "项目 不存在词"), 0, "AND fails when one plain token misses")
+            expect(e1.matchScore(query: "周报|财务") > 0, "OR without spaces matches either side")
+            expect(e2.matchScore(query: "周报|财务") > 0, "OR without spaces matches the other side")
+            expectEqual(e1.matchScore(query: "周报 | 财务"), 0, "spaced pipe is AND, not OR")
+            expectEqual(e2.matchScore(query: "周报 | 财务"), 0, "spaced pipe does not match the other side either")
+            expect(e1.matchScore(query: "!ext:pdf") > 0, "NOT ext:pdf keeps docx")
+            expectEqual(FileEntry.fromPath(pdfPath, note: "").matchScore(query: "!ext:pdf"), 0, "NOT ext:pdf excludes pdf")
+            expect(e1.matchScore(query: "ext:") > 0, "empty ext: is a pass, current contract")
+            expect(e3.matchScore(query: "path:") > 0, "empty path: is a pass, current contract")
+
+            let folder = tmp.appendingPathComponent("资料夹")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let dirEntry = FileEntry.fromPath(folder.path)
+            expectEqual(dirEntry.matchScore(query: "ext:pdf"), 0, "directory does not match ext:pdf")
+
+            let nestedDir = tmp.appendingPathComponent("archive")
+            try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+            let nested = nestedDir.appendingPathComponent("notes.md")
+            try Data("n".utf8).write(to: nested)
+            let nestedEntry = FileEntry.fromPath(nested.path)
+            expectEqual(nestedEntry.matchScore(query: "archive"), 0, "plain term does not search the path")
+            expect(nestedEntry.matchScore(query: "path:archive") > 0, "path: searches pathBlob")
+            expect(nestedEntry.matchScore(query: "archive/notes") > 0, "token containing a slash searches the path")
+
+            let again = FileEntry.fromPath(f1.path, note: "已完成")
+            expect(!e1.timeStr.isEmpty, "fromPath timeStr is non-empty")
+            expectEqual(again.timeStr, e1.timeStr, "fromPath timeStr is stable for the same path")
         }
         print("  [PASS] pinyin_and_everything_search")
 

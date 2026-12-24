@@ -48,8 +48,15 @@ enum AIStoreAndModelsTests {
             expectEqual(decodedLegacy.followUpSuggestions, [], "legacy decode defaults followUpSuggestions to empty")
             expectEqual(decodedLegacy.isArchived, false, "legacy decode defaults isArchived to false")
 
+            let brokenURL = store.baseDir.appendingPathComponent("\(UUID().uuidString).json")
+            try Data("{not-json".utf8).write(to: brokenURL)
+            let withBroken = store.loadSessions()
+            expectEqual(withBroken.count, 1, "one corrupt session file does not drop the others")
+            expectEqual(withBroken[0].id, session.id, "the readable session is the one returned")
+
             store.deleteSession(id: session.id)
             expectEqual(store.loadSessions().count, 0, "deleteSession removes file")
+            expect(FileManager.default.fileExists(atPath: brokenURL.path), "deleteSession does not remove an unrelated json file")
             print("  [PASS] ai_session_store_and_models")
         }
 

@@ -48,6 +48,52 @@ enum RepositoryAndFilesTests {
             expectEqual(ordered, [doc.path, pdf.path], "DOC before PDF restore order")
             expectEqual(counts["DOC"], 1, "restore DOC count")
             expectEqual(counts["PDF"], 1, "restore PDF count")
+
+            let utf16URL = reloaded.sessionDir.appendingPathComponent("utf16.txt")
+            var utf16 = Data([0xFF, 0xFE])
+            for unit in "/tmp/alpha.txt\n".utf16 {
+                utf16.append(UInt8(unit & 0xFF))
+                utf16.append(UInt8(unit >> 8))
+            }
+            try utf16.write(to: utf16URL)
+            expectEqual(reloaded.loadFileList(url: utf16URL), ["/tmp/alpha.txt"], "UTF-16 LE session list")
+
+            let gbEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            ))
+            let gbURL = reloaded.sessionDir.appendingPathComponent("gb.txt")
+            let gbText = "/tmp/周报.txt\n"
+            let gbData = gbText.data(using: gbEnc)
+            expect(gbData != nil, "GB18030 fixture encodes")
+            try gbData!.write(to: gbURL)
+            expectEqual(reloaded.loadFileList(url: gbURL), ["/tmp/周报.txt"], "GB18030 session list")
+
+            expectEqual(
+                reloaded.loadFileList(url: tmp.appendingPathComponent("missing-session.txt")),
+                [],
+                "missing session file loads as an empty list"
+            )
+
+            try Data("/tmp/recent.txt\n".utf8).write(to: reloaded.autosaveFile)
+            reloaded.saveFileList(url: reloaded.wsURL("Keep"), paths: ["/tmp/keep.txt"])
+            let listed = reloaded.listWorkspaces().map(\.name)
+            expect(listed.contains("Keep"), "real workspace is listed")
+            expect(!listed.contains("AutoSave"), "AutoSave.txt is not a workspace")
+
+            let portable = tmp.appendingPathComponent("portable-app")
+            try FileManager.default.createDirectory(at: portable, withIntermediateDirectories: true)
+            try Data().write(to: portable.appendingPathComponent("portable.flag"))
+            expectEqual(resolveDataDir(appDir: portable).path, portable.path, "portable.flag selects the app directory")
+
+            let beside = tmp.appendingPathComponent("beside-app")
+            try FileManager.default.createDirectory(at: beside.appendingPathComponent("Sessions"), withIntermediateDirectories: true)
+            expectEqual(resolveDataDir(appDir: beside).path, beside.path, "writable Sessions directory selects the app directory")
+
+            let plain = tmp.appendingPathComponent("plain-app")
+            try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+            let fallback = resolveDataDir(appDir: plain)
+            expect(fallback.path != plain.path, "without portable data, resolveDataDir leaves the app directory")
+            expect(fallback.lastPathComponent == "WorkspaceManagerPro", "fallback directory is WorkspaceManagerPro")
             print("  [PASS] repository_ini_sessions_notes")
 
             // 2. FileContentExtractor

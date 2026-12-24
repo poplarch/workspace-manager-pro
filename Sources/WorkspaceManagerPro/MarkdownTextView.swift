@@ -267,9 +267,38 @@ struct MarkdownTextView: View {
         }
     }
 
+    private static func normalizeHTMLBreaks(_ raw: String) -> String {
+        guard raw.contains("<") else { return raw }
+        var out = ""
+        out.reserveCapacity(raw.count)
+        var i = raw.startIndex
+        var inInlineCode = false
+        while i < raw.endIndex {
+            let ch = raw[i]
+            if ch == "`" {
+                inInlineCode.toggle()
+                out.append(ch)
+                i = raw.index(after: i)
+                continue
+            }
+            if !inInlineCode && ch == "<" {
+                let rem = raw[i...]
+                if let match = rem.range(of: #"^<br\s*/?>"#, options: [.regularExpression, .caseInsensitive]) {
+                    out.append("\n")
+                    i = match.upperBound
+                    continue
+                }
+            }
+            out.append(ch)
+            i = raw.index(after: i)
+        }
+        return out
+    }
+
     private func tableCellText(_ raw: String, size: CGFloat, weight: Font.Weight, color: Color) -> some View {
+        let normalized = Self.normalizeHTMLBreaks(raw)
         let attr = parseInlineAttributedString(
-            raw,
+            normalized,
             size: size,
             bold: weight == .semibold || weight == .bold,
             italic: false,
@@ -292,28 +321,37 @@ struct MarkdownTextView: View {
         let headerFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
         let bodyFont = NSFont.systemFont(ofSize: fontSize, weight: .regular)
         let horizontalPadding: CGFloat = 26
-        let minColWidth: CGFloat = 80
-        let maxColWidth: CGFloat = 300
+        let minColWidth: CGFloat = 72
+        let maxColWidth: CGFloat
+        switch colCount {
+        case 1...2: maxColWidth = 380
+        case 3: maxColWidth = 280
+        case 4: maxColWidth = 250
+        default: maxColWidth = 240
+        }
 
-        func plainTextForMeasurement(_ s: String) -> String {
-            s.replacingOccurrences(of: "**", with: "")
+        func maxLineWidth(_ s: String, font: NSFont) -> CGFloat {
+            let cleaned = Self.normalizeHTMLBreaks(s)
+                .replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "__", with: "")
                 .replacingOccurrences(of: "~~", with: "")
                 .replacingOccurrences(of: "`", with: "")
+            var best: CGFloat = 0
+            for line in cleaned.components(separatedBy: "\n") {
+                let w = ceil((line as NSString).size(withAttributes: [.font: font]).width)
+                if w > best { best = w }
+            }
+            return best + horizontalPadding
         }
 
         var widths = [CGFloat](repeating: minColWidth, count: colCount)
         for c in 0..<colCount {
             var maxW = minColWidth
             if c < headers.count {
-                let text = plainTextForMeasurement(headers[c]) as NSString
-                let w = ceil(text.size(withAttributes: [.font: headerFont]).width) + horizontalPadding
-                maxW = max(maxW, w)
+                maxW = max(maxW, maxLineWidth(headers[c], font: headerFont))
             }
             for row in rows where c < row.count {
-                let text = plainTextForMeasurement(row[c]) as NSString
-                let w = ceil(text.size(withAttributes: [.font: bodyFont]).width) + horizontalPadding
-                maxW = max(maxW, w)
+                maxW = max(maxW, maxLineWidth(row[c], font: bodyFont))
             }
             widths[c] = min(maxColWidth, maxW)
         }
@@ -489,13 +527,14 @@ struct MarkdownTextView: View {
     }
 
     private func parseInlineAttributedString(
-        _ raw: String,
+        _ rawInput: String,
         size: CGFloat,
         bold: Bool,
         italic: Bool,
         strike: Bool,
         baseColor: Color
     ) -> AttributedString {
+        let raw = Self.normalizeHTMLBreaks(rawInput)
         var result = AttributedString()
         var idx = raw.startIndex
         var buffer = ""
@@ -835,7 +874,10 @@ enum MarkdownClipboardHelper {
                 ]))
             case .table(_, let headers, let rows):
                 let allRows = [headers] + rows
-                let text = allRows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
+                let cleanCell: (String) -> String = { cell in
+                    cell.replacingOccurrences(of: #"<br\s*/?>"#, with: " ", options: [.regularExpression, .caseInsensitive])
+                }
+                let text = allRows.map { $0.map(cleanCell).joined(separator: "\t") }.joined(separator: "\n")
                 out.append(NSAttributedString(string: text, attributes: [
                     .font: NSFont.systemFont(ofSize: fontSize),
                     .foregroundColor: baseColor

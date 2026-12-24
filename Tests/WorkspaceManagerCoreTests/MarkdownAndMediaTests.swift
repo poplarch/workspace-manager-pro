@@ -99,5 +99,10 @@ enum MarkdownAndMediaTests {
         let cachedDoc = MarkdownParser.parseDocument(md)
         expectEqual(cachedDoc, doc, "cached parseDocument matches uncached result")
         print("  [PASS] markdown_cache_consistency")
+
+        // 5. Table row splitting with escaped pipes
+        let cells = MarkdownParser.splitTableRow("| 61.1<br>证件 | a \\| b | `c` |")
+        expectEqual(cells, ["61.1<br>证件", "a | b", "`c`"], "splitTableRow preserves escaped pipes")
+        print("  [PASS] table_row_escaped_pipes")
     }
 }

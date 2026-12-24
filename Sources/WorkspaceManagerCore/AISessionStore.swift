@@ -54,11 +54,17 @@ public final class AISessionStore {
         }
     }
 
-    public func saveSession(_ session: AIChatSession) {
-        try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+    /// Writes one session file. Returns false without changing an existing file when the write fails.
+    @discardableResult
+    public func saveSession(_ session: AIChatSession) -> Bool {
         let url = baseDir.appendingPathComponent("\(session.id.uuidString).json")
-        if let data = try? encoder.encode(session) {
-            try? data.write(to: url, options: .atomic)
+        guard let data = try? encoder.encode(session) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
         }
     }
 

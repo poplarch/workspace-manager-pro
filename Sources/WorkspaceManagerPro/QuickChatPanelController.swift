@@ -10,6 +10,9 @@ final class QuickChatPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func cancelOperation(_ sender: Any?) {
+        if let textView = firstResponder as? NSTextView, textView.hasMarkedText() {
+            return
+        }
         onEscapePressed?()
     }
 }
@@ -20,6 +23,7 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
     private var isProgrammaticResize = false
     private var lastExpandedState: Bool? = nil
     private var outsideClickMonitor: Any?
+    private var insideClickMonitor: Any?
 
     init(appState: AppState) {
         self.appState = appState
@@ -106,32 +110,67 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
 
     func close() {
         removeOutsideClickMonitor()
+        appState?.ai.stopQuickChat()
         panel?.orderOut(nil)
     }
 
     private func installOutsideClickMonitor() {
         removeOutsideClickMonitor()
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self = self,
-                          let state = self.appState,
-                          state.ai.config.quickChatHideOnBlur,
-                          self.panel?.isVisible == true,
-                          !AttachmentPreviewPanelController.shared.isPanelVisible,
-                          !MermaidPreviewPanelController.shared.isPanelVisible,
-                          !MediaPlayerPanelController.shared.isPanelVisible else { return }
-                    self.close()
-                }
+            Task { @MainActor in
+                self?.hideIfBlurShouldDismiss()
             }
+        }
+        insideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            Task { @MainActor in
+                self?.hideIfPointerOutsideQuickChat()
+            }
+            return event
         }
     }
 
     private func removeOutsideClickMonitor() {
-        if let m = outsideClickMonitor {
-            NSEvent.removeMonitor(m)
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
         }
+        if let monitor = insideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            insideClickMonitor = nil
+        }
+    }
+
+    @MainActor
+    private func hideIfBlurShouldDismiss() {
+        guard let state = appState,
+              state.ai.config.quickChatHideOnBlur,
+              panel?.isVisible == true else { return }
+        close()
+    }
+
+    @MainActor
+    private func hideIfPointerOutsideQuickChat() {
+        guard let state = appState,
+              state.ai.config.quickChatHideOnBlur,
+              let panel, panel.isVisible else { return }
+        let point = NSEvent.mouseLocation
+        if panel.frame.contains(point) { return }
+        if Self.pointerIsInPreview(point) { return }
+        close()
+    }
+
+    @MainActor
+    private static func keyWindowIsPreview(_ window: NSWindow?) -> Bool {
+        AttachmentPreviewPanelController.shared.owns(window)
+            || MermaidPreviewPanelController.shared.owns(window)
+            || MediaPlayerPanelController.shared.owns(window)
+    }
+
+    @MainActor
+    private static func pointerIsInPreview(_ point: NSPoint) -> Bool {
+        AttachmentPreviewPanelController.shared.containsScreenPoint(point)
+            || MermaidPreviewPanelController.shared.containsScreenPoint(point)
+            || MediaPlayerPanelController.shared.containsScreenPoint(point)
     }
 
     private func updatePanelExpansion(_ expanded: Bool, animated: Bool = true) {
@@ -166,12 +205,16 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard let state = appState,
-              state.ai.config.quickChatHideOnBlur,
-              !AttachmentPreviewPanelController.shared.isPanelVisible,
-              !MermaidPreviewPanelController.shared.isPanelVisible,
-              !MediaPlayerPanelController.shared.isPanelVisible else { return }
-        close()
+        guard appState?.ai.config.quickChatHideOnBlur == true else { return }
+        Task { @MainActor in
+            guard let state = self.appState,
+                  state.ai.config.quickChatHideOnBlur,
+                  let panel = self.panel,
+                  panel.isVisible else { return }
+            let key = NSApp.keyWindow
+            if key === panel || Self.keyWindowIsPreview(key) { return }
+            self.close()
+        }
     }
 }
 
@@ -238,7 +281,7 @@ struct QuickChatPanelView: View {
                 MultilineChatInputView(
                     text: $ai.quickPrompt,
                     measuredHeight: $local.inputHeight,
-                    placeholder: "快速提问或继续追问（↩ 发送 · ⇧↩ 换行 · ⌘V 粘贴截图/文件 · Esc 关闭）...",
+                    placeholder: "快速提问或继续追问（↩ 发送 · ⇧↩ 换行 · ⌘V 粘贴截图/文件 · Esc 清空）...",
                     fontSize: max(14.5, state.fontSize + 0.5),
                     textColorHex: pal.textStrong,
                     placeholderColorHex: pal.textMuted,
@@ -249,7 +292,11 @@ struct QuickChatPanelView: View {
                         ai.sendQuickChat()
                     },
                     onEscape: {
-                        onClose()
+                        if ai.quickPrompt.isEmpty {
+                            onClose()
+                        } else {
+                            ai.quickPrompt = ""
+                        }
                     },
                     onPasteFiles: { paths in
                         ai.appendQuickAttachments(paths)
@@ -268,12 +315,41 @@ struct QuickChatPanelView: View {
                     .buttonStyle(.plain)
                     .help("停止生成")
                 } else {
+                    HStack(spacing: 4) {
+                        ForEach(AIProvider.allCases.filter { provider in ai.chatModelChoices.contains(where: { $0.provider == provider }) }, id: \.self) { provider in
+                            let selected = provider == ai.config.provider
+                            Button {
+                                guard let first = ai.chatModelChoices.first(where: { $0.provider == provider }) else { return }
+                                let current = provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId
+                                let modelId = ai.chatModelChoices.contains(where: { $0.provider == provider && $0.modelId == current }) ? current : first.modelId
+                                ai.selectChatModel(provider: provider, modelId: modelId)
+                            } label: {
+                                Text(provider.displayName)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(Color(hex: selected ? pal.accentText : pal.textSec))
+                                    .padding(.horizontal, 6)
+                                    .frame(height: 18)
+                                    .background(Color(hex: selected ? pal.accentTint : pal.bgElevated))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help(provider.displayName)
+                        }
+                    }
                     Picker("", selection: Binding(
-                        get: { ai.config.defaultModelId },
-                        set: { ai.selectModel($0) }
+                        get: {
+                            let provider = ai.config.provider
+                            let modelId = provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId
+                            return "\(provider.rawValue)|\(modelId)"
+                        },
+                        set: { raw in
+                            let parts = raw.split(separator: "|", maxSplits: 1).map(String.init)
+                            guard parts.count == 2, let provider = AIProvider(rawValue: parts[0]) else { return }
+                            ai.selectChatModel(provider: provider, modelId: parts[1])
+                        }
                     )) {
-                        ForEach(ai.availableModels) { m in
-                            Text(m.displayName).tag(m.id)
+                        ForEach(ai.chatModelChoices.filter { $0.provider == ai.config.provider }) { choice in
+                            Text(choice.displayName).tag(choice.id)
                         }
                     }
                     .labelsHidden()
@@ -329,7 +405,7 @@ struct QuickChatPanelView: View {
                                 Text("Quick Chat · 替代 Alfred 快速问答（支持连续追问与拖拽调大窗口）")
                                     .font(.system(size: max(12.5, state.fontSize - 1), weight: .semibold))
                                     .foregroundColor(Color(hex: pal.text))
-                                Text("当前模型：\(ai.availableModels.first(where: { $0.id == ai.config.defaultModelId })?.displayName ?? ai.config.defaultModelId) · 思考深度：\(ai.config.thinkingLevel.displayName)")
+                                Text("当前模型：\(ai.chatModelChoices.first(where: { $0.provider == ai.config.provider && $0.modelId == (ai.config.provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId) })?.displayName ?? (ai.config.provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId)) · 思考深度：\(ai.config.provider == .grok ? ai.config.grokThinkingLevel.displayName : ai.config.thinkingLevel.displayName)")
                                     .font(.system(size: max(11.5, state.fontSize - 2)))
                                     .foregroundColor(Color(hex: pal.textSec))
                                 if ai.apiKey.isEmpty {
@@ -595,8 +671,8 @@ struct QuickChatPanelView: View {
             // Footer
             HStack(spacing: 10) {
                 Picker("思考", selection: Binding(
-                    get: { ai.config.thinkingLevel },
-                    set: { ai.setThinkingLevel($0) }
+                    get: { ai.config.provider == .grok ? ai.config.grokThinkingLevel : ai.config.thinkingLevel },
+                    set: { ai.setDefaultThinkingLevel($0) }
                 )) {
                     ForEach(ThinkingLevel.allCases) { lvl in
                         Text("思考: \(lvl.displayName)").tag(lvl)

@@ -101,16 +101,10 @@ public enum FileContentExtractor {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/textutil")
         proc.arguments = ["-convert", "txt", "-stdout", path]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
-        do {
-            try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard proc.terminationStatus == 0 else { return nil }
+        switch BoundedProcess.run(proc, timeout: 20) {
+        case .exited(let status, let data) where status == 0:
             return String(data: data, encoding: .utf8)
-        } catch {
+        case .exited, .timedOut, .failedToStart:
             return nil
         }
     }

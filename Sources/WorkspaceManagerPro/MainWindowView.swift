@@ -613,6 +613,17 @@ struct InlineFilterField: View {
     }
 }
 
+extension View {
+    /// Esc clears committed text. Marked IME text is left for the text system to cancel.
+    func clearInputOnEscape(_ text: Binding<String>) -> some View {
+        onExitCommand {
+            if !text.wrappedValue.isEmpty {
+                text.wrappedValue = ""
+            }
+        }
+    }
+}
+
 struct CardButtonStyle: ButtonStyle {
     let palette: ThemePalette
     let fontSize: CGFloat

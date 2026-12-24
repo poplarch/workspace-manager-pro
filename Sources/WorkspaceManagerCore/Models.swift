@@ -127,12 +127,6 @@ public struct FileEntry: Identifiable, Hashable {
     public let pathBlob: String
     public var noteBlob: String
 
-    private static let dateFormatter: DateFormatter = {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return df
-    }()
-
     public static func fromPath(_ rawPath: String, note: String = "") -> FileEntry {
         let path = cleanImportedPath(rawPath)
         let url = URL(fileURLWithPath: path)
@@ -172,6 +166,8 @@ public struct FileEntry: Identifiable, Hashable {
                 } else {
                     sizeStr = formatFileSize(sizeBytes)
                 }
+                let dateFormatter = DateFormatter()
+                dateFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
                 timeStr = dateFormatter.string(from: Date(timeIntervalSince1970: mtime))
             } else {
                 timeStr = "-"
@@ -183,13 +179,11 @@ public struct FileEntry: Identifiable, Hashable {
         let group = FileTypeGroup.from(extension: ext).rawValue
         let sortKey = isDir ? "00_DIR_\(name)" : "\(group)_\(ext)_\(name)"
 
-        let (namePy, nameInit) = PinyinHelper.tokens(for: name)
-        let (pathPy, pathInit) = PinyinHelper.tokens(for: path)
-        let nameBlob = "\(name.lowercased()) \(namePy) \(nameInit)"
-        let pathBlob = "\(path.lowercased().replacingOccurrences(of: "\\", with: "/")) \(pathPy) \(pathInit)"
+        let nameBlob = FileSearch.nameBlob(name: name)
+        let pathBlob = FileSearch.pathBlob(path: path)
 
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let noteBlob = Self.buildNoteBlob(cleanNote)
+        let noteBlob = FileSearch.noteBlob(cleanNote)
 
         return FileEntry(
             path: path,
@@ -209,69 +203,25 @@ public struct FileEntry: Identifiable, Hashable {
     }
 
     public static func buildNoteBlob(_ raw: String) -> String {
-        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return "" }
-        let (notePy, noteInit) = PinyinHelper.tokens(for: clean)
-        return "\(clean.lowercased()) \(notePy) \(noteInit)"
+        FileSearch.noteBlob(raw)
     }
 
     public mutating func updateNote(_ raw: String) {
         let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         self.note = clean
-        self.noteBlob = Self.buildNoteBlob(clean)
-    }
-
-    private func scoreTerm(_ term: String) -> Int {
-        guard !term.isEmpty else { return 1 }
-        if term.hasPrefix("ext:") {
-            let raw = String(term.dropFirst(4)).trimmingCharacters(in: .whitespaces)
-            guard !raw.isEmpty else { return 1 }
-            if isDirectory || sizeStr == "<文件夹>" { return 0 }
-            let fileExt = (name as NSString).pathExtension.lowercased()
-            guard !fileExt.isEmpty else { return 0 }
-            let targets = Set(raw.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }.filter { !$0.isEmpty })
-            return targets.contains(fileExt) ? 90 : 0
-        }
-        if term.hasPrefix("path:") {
-            let sub = String(term.dropFirst(5)).replacingOccurrences(of: "\\", with: "/")
-            guard !sub.isEmpty else { return 1 }
-            return pathBlob.contains(sub) ? 40 : 0
-        }
-        if term.contains("/") || term.contains("\\") {
-            let sub = term.replacingOccurrences(of: "\\", with: "/")
-            return pathBlob.contains(sub) ? 40 : 0
-        }
-
-        let nameLow = name.lowercased()
-        if nameLow.hasPrefix(term) { return 100 }
-        if nameLow.contains(term) { return 80 }
-        if nameBlob.contains(term) { return 50 }
-        if !noteBlob.isEmpty && noteBlob.contains(term) { return 45 }
-        return 0
+        self.noteBlob = FileSearch.noteBlob(clean)
     }
 
     public func matchScore(query: String) -> Int {
-        let kw = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !kw.isEmpty else { return 1 }
-        var total = 0
-        for tokenSub in kw.split(whereSeparator: { $0.isWhitespace }) {
-            let token = String(tokenSub)
-            if token.hasPrefix("!"), token.count > 1 {
-                if scoreTerm(String(token.dropFirst())) > 0 { return 0 }
-                total += 1
-            } else if token.contains("|") {
-                let alts = token.split(separator: "|").map(String.init).filter { !$0.isEmpty }
-                guard !alts.isEmpty else { continue }
-                let best = alts.map { scoreTerm($0) }.max() ?? 0
-                if best == 0 { return 0 }
-                total += best
-            } else {
-                let sc = scoreTerm(token)
-                if sc == 0 { return 0 }
-                total += sc
-            }
-        }
-        return total > 0 ? total : 1
+        FileSearch.matchScore(
+            query: query,
+            name: name,
+            isDirectory: isDirectory,
+            sizeStr: sizeStr,
+            nameBlob: nameBlob,
+            pathBlob: pathBlob,
+            noteBlob: noteBlob
+        )
     }
 
     public func matches(query: String) -> Bool {

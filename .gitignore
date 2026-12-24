@@ -21,6 +21,14 @@ dist/
 *.dmg
 *.app/
 *.zip
+*.dSYM/
+*.xcresult/
+
+# Local generated artifacts (coverage, profiles, scratch output)
+*.profraw
+*.profdata
+.coverage/
+coverage/
 
 # Logs & Editors
 *.log

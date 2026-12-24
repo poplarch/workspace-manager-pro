@@ -70,6 +70,16 @@ final class AttachmentPreviewPanelController: NSObject, NSWindowDelegate {
         panel?.isVisible == true
     }
 
+    func owns(_ window: NSWindow?) -> Bool {
+        guard let window, let panel else { return false }
+        return window === panel
+    }
+
+    func containsScreenPoint(_ point: NSPoint) -> Bool {
+        guard let panel, panel.isVisible else { return false }
+        return panel.frame.contains(point)
+    }
+
     func preview(attachment: AIAttachment) {
         let url = URL(fileURLWithPath: attachment.path)
         guard FileManager.default.fileExists(atPath: attachment.path) else {

@@ -127,8 +127,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
 
-            // Esc -> close QuickLook, clear filter, or hide main window (never swallow Esc for system panels)
+            // Esc clears an active text field first. Only an empty field dismisses the window.
             if event.keyCode == 53 && mods.isEmpty {
+                if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+                   textView.hasMarkedText() || !textView.string.isEmpty {
+                    return event
+                }
                 if QuickLookCoordinator.shared.isVisible || event.window === state.mainWindow {
                     state.handleEscapeKey()
                     return nil
@@ -180,6 +184,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
             return event
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        appState?.prepareForQuit()
+        removeInputMonitors()
+    }
+
+    private func removeInputMonitors() {
+        cmdHintWorkItem?.cancel()
+        cmdHintWorkItem = nil
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        if let flagsMonitor {
+            NSEvent.removeMonitor(flagsMonitor)
+            self.flagsMonitor = nil
         }
     }
 

@@ -28,7 +28,7 @@ enum GeminiClient {
         return base.hasSuffix("/") ? String(base.dropLast()) : base
     }
 
-    private static func makeSession(proxyURL: String, timeoutSeconds: Int) -> URLSession {
+    static func makeSession(proxyURL: String, timeoutSeconds: Int) -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         let timeout = TimeInterval(max(15, min(600, timeoutSeconds)))
         cfg.timeoutIntervalForRequest = timeout

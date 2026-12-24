@@ -18,6 +18,10 @@ private final class SettingsDraft: ObservableObject {
     @Published var globalHotkey: String
     @Published var logLevel: String
     @Published var aiApiKey: String
+    @Published var aiGrokAPIKey: String
+    @Published var aiProvider: AIProvider
+    @Published var aiGrokModelId: String
+    @Published var aiGrokThinkingLevel: ThinkingLevel
     @Published var aiBaseURL: String
     @Published var aiProxyURL: String
     @Published var aiTimeoutSeconds: Int
@@ -30,7 +34,7 @@ private final class SettingsDraft: ObservableObject {
     @Published var aiTestStatus: String = ""
     @Published var aiTesting: Bool = false
 
-    init(config c: AppConfig, aiConfig: AIConfig, apiKey: String) {
+    init(config c: AppConfig, aiConfig: AIConfig, apiKey: String, grokAPIKey: String) {
         self.fontSize = c.fontSize
         self.themeMode = c.themeMode
         self.darkStartHour = c.darkStartHour
@@ -46,6 +50,10 @@ private final class SettingsDraft: ObservableObject {
         self.globalHotkey = c.globalHotkey
         self.logLevel = c.logLevel
         self.aiApiKey = apiKey
+        self.aiGrokAPIKey = grokAPIKey
+        self.aiProvider = aiConfig.provider
+        self.aiGrokModelId = aiConfig.grokModelId
+        self.aiGrokThinkingLevel = aiConfig.grokThinkingLevel
         self.aiBaseURL = aiConfig.baseURL
         self.aiProxyURL = aiConfig.proxyURL
         self.aiTimeoutSeconds = aiConfig.timeoutSeconds
@@ -60,12 +68,15 @@ private final class SettingsDraft: ObservableObject {
 
 struct SettingsDialogView: View {
     @ObservedObject var state: AppState
+    @ObservedObject var ai: AIController
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft: SettingsDraft
 
     init(state: AppState) {
         self.state = state
-        _draft = StateObject(wrappedValue: SettingsDraft(config: state.repo.config, aiConfig: state.ai.config, apiKey: state.ai.apiKey))
+        let controller = state.ai
+        self.ai = controller
+        _draft = StateObject(wrappedValue: SettingsDraft(config: state.repo.config, aiConfig: controller.config, apiKey: controller.apiKey, grokAPIKey: controller.grokAPIKey))
     }
 
     var body: some View {
@@ -111,7 +122,7 @@ struct SettingsDialogView: View {
             }
         }
         .padding(18)
-        .frame(width: 720, height: 430)
+        .frame(width: 900, height: 540)
         .background(Color(hex: pal.bgWin))
         .preferredColorScheme(pal.isDark ? .dark : .light)
     }
@@ -187,7 +198,6 @@ struct SettingsDialogView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 196)
             }
 
             if draft.themeMode == "schedule" {
@@ -288,7 +298,6 @@ struct SettingsDialogView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 210)
             }
         }
     }
@@ -296,107 +305,247 @@ struct SettingsDialogView: View {
     @ViewBuilder
     private func aiPage(pal: ThemePalette) -> some View {
         let aiConflict = HotkeyHelper.checkConflict(draft.aiQuickHotkey, otherHotkey: draft.globalHotkey)
-        settingsCard(title: "Google Gemini API", subtitle: "密钥经 AES-GCM 加密保存在应用私有目录 (0600 权限)，版本更新免系统密码弹窗", pal: pal) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Gemini API Key")
-                        .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
-                        .foregroundColor(Color(hex: pal.text))
-                    Spacer()
-                    if draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button("从旧钥匙串导入") {
-                            let imported = KeychainHelper.importFromLegacyKeychain()
-                            if !imported.isEmpty {
-                                draft.aiApiKey = imported
-                                draft.aiTestStatus = "已从旧钥匙串导入，点击「保存设置」即可免密使用"
-                            } else {
-                                draft.aiTestStatus = "未在旧钥匙串中找到已保存的 API Key"
-                            }
-                        }
-                        .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+        settingsCard(
+            title: "当前供应商",
+            subtitle: draft.aiProvider == .grok
+                ? "Grok 密钥只写入钥匙串账户 grok_api_key。已有对话保持自己的供应商。"
+                : "Gemini 密钥保存在登录钥匙串。已有对话保持自己的供应商。",
+            pal: pal
+        ) {
+            settingRow(title: "默认供应商", desc: "新建对话和 Quick Chat 使用的接口。", pal: pal) {
+                Picker("", selection: $draft.aiProvider) {
+                    ForEach(AIProvider.allCases, id: \.self) { provider in
+                        Text(provider.displayName).tag(provider)
                     }
-                    Button(draft.aiTesting ? "测试中..." : "测试连接") {
-                        let key = draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let base = draft.aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let timeout = draft.aiTimeoutSeconds
-                        guard !key.isEmpty else {
-                            draft.aiTestStatus = "请先输入 API Key"
-                            return
-                        }
-                        draft.aiTesting = true
-                        draft.aiTestStatus = ""
-                        Task {
-                            do {
-                                let models = try await GeminiClient.fetchAvailableModels(
-                                    apiKey: key,
-                                    baseURL: base,
-                                    proxyURL: proxy,
-                                    timeoutSeconds: timeout
-                                )
-                                await MainActor.run {
-                                    state.ai.applyFetchedModels(models)
-                                    draft.aiTesting = false
-                                    draft.aiTestStatus = "连接成功，已同步 \(models.count) 个可用模型"
-                                }
-                            } catch {
-                                await MainActor.run {
-                                    draft.aiTesting = false
-                                    draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
-                                }
-                            }
-                        }
-                    }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
-                    .disabled(draft.aiTesting)
                 }
-
-                SecureField("AIza...", text: $draft.aiApiKey)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: max(12, state.fontSize - 1)))
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(Color(hex: pal.bgElevated))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                    .cornerRadius(6)
-
-                if !draft.aiTestStatus.isEmpty {
-                    Text(draft.aiTestStatus)
-                        .font(.system(size: max(11, state.fontSize - 2.5)))
-                        .foregroundColor(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                .labelsHidden()
+                .onChange(of: draft.aiProvider) { _ in
+                    draft.aiTestStatus = ""
                 }
             }
 
             Divider().background(Color(hex: pal.divider))
 
-            settingRow(
-                title: "API Base URL",
-                desc: "默认官方地址，支持自定义代理网关",
-                pal: pal
-            ) {
-                TextField("https://generativelanguage.googleapis.com", text: $draft.aiBaseURL)
-                    .textFieldStyle(.plain)
+            if draft.aiProvider == .grok {
+                settingRow(title: "Grok 账号", desc: "使用 SuperGrok 或 X Premium 订阅，不走 API 充值。", pal: pal) {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if ai.grokSignedIn {
+                            HStack(spacing: 8) {
+                                Text(ai.grokAccountLabel.isEmpty ? "已登录" : ai.grokAccountLabel)
+                                    .font(.system(size: max(12, state.fontSize - 1)))
+                                    .foregroundColor(Color(hex: pal.textStrong))
+                                    .lineLimit(1)
+                                Button("退出登录") {
+                                    let account = ai.grokAccountLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let who = account.isEmpty || account == "已登录" ? "当前 Grok 账号" : account
+                                    let alert = NSAlert()
+                                    alert.messageText = "退出 Grok 登录"
+                                    alert.informativeText = "确定退出 \(who) 吗？退出后对话会改用 API Key；没有 Key 时将无法继续使用 Grok。"
+                                    alert.alertStyle = .warning
+                                    alert.addButton(withTitle: "取消")
+                                    alert.addButton(withTitle: "退出登录")
+                                    guard alert.runModal() == .alertSecondButtonReturn else { return }
+                                    ai.signOutOfGrok()
+                                }
+                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                            }
+                        } else {
+                            Button(ai.grokLoginBusy ? "登录中..." : "用 Grok 账号登录") {
+                                ai.signInToGrok()
+                            }
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                            .disabled(ai.grokLoginBusy)
+                        }
+                        if !ai.grokLoginHint.isEmpty {
+                            Text(ai.grokLoginHint)
+                                .font(.system(size: max(11, state.fontSize - 2)))
+                                .foregroundColor(Color(hex: pal.textSec))
+                                .multilineTextAlignment(.trailing)
+                                .textSelection(.enabled)
+                                .frame(width: 280, alignment: .trailing)
+                        }
+                    }
+                }
+
+                Divider().background(Color(hex: pal.divider))
+
+                settingRow(title: "Grok API Key", desc: "没有订阅登录时才使用，按量计费。只写入钥匙串。", pal: pal) {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 6) {
+                            SecureField("xai-...", text: $draft.aiGrokAPIKey)
+                                .textFieldStyle(.plain)
+                                .clearInputOnEscape($draft.aiGrokAPIKey)
+                                .font(.system(size: max(12, state.fontSize - 1)))
+                                .padding(.horizontal, 10)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(Color(hex: pal.bgElevated))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                .cornerRadius(6)
+                            Button("测试") {
+                                let key = draft.aiGrokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let timeout = draft.aiTimeoutSeconds
+                                guard !key.isEmpty else {
+                                    draft.aiTestStatus = "请先输入 API Key"
+                                    return
+                                }
+                                draft.aiTesting = true
+                                draft.aiTestStatus = ""
+                                Task {
+                                    do {
+                                        let ids = try await GrokClient.fetchModels(
+                                            apiKey: key,
+                                            proxyURL: proxy,
+                                            timeoutSeconds: timeout
+                                        )
+                                        await MainActor.run {
+                                            ai.applyFetchedGrokModels(ids)
+                                            if !ids.contains(draft.aiGrokModelId), let first = ids.first {
+                                                draft.aiGrokModelId = first
+                                            }
+                                            draft.aiTesting = false
+                                            draft.aiTestStatus = "连接成功，已同步 \(ids.count) 个可用模型"
+                                        }
+                                    } catch {
+                                        await MainActor.run {
+                                            draft.aiTesting = false
+                                            draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
+                                        }
+                                    }
+                                }
+                            }
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                            .disabled(draft.aiTesting)
+                        }
+                        .frame(width: 280, alignment: .trailing)
+                        if !draft.aiTestStatus.isEmpty {
+                            Text(draft.aiTestStatus)
+                                .font(.system(size: max(11, state.fontSize - 2.5)))
+                                .foregroundColor(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 280, alignment: .trailing)
+                        }
+                    }
+                    .frame(width: 280, alignment: .trailing)
+                }
+            } else {
+                settingRow(title: "Gemini API Key", desc: "保存在登录钥匙串的 gemini_api_key，不写入会话或配置。", pal: pal) {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 6) {
+                            SecureField("AIza...", text: $draft.aiApiKey)
+                                .clearInputOnEscape($draft.aiApiKey)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: max(12, state.fontSize - 1)))
+                                .padding(.horizontal, 10)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(Color(hex: pal.bgElevated))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                .cornerRadius(6)
+                            if draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Button("导入") {
+                                    let imported = KeychainHelper.importFromLegacyKeychain()
+                                    if !imported.isEmpty {
+                                        draft.aiApiKey = imported
+                                        draft.aiTestStatus = "已从旧钥匙串导入，点击「保存设置」即可使用"
+                                    } else {
+                                        draft.aiTestStatus = "未在旧钥匙串中找到已保存的 API Key"
+                                    }
+                                }
+                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                                .help("从旧钥匙串导入")
+                            }
+                            Button("测试") {
+                                let key = draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let base = draft.aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let timeout = draft.aiTimeoutSeconds
+                                guard !key.isEmpty else {
+                                    draft.aiTestStatus = "请先输入 API Key"
+                                    return
+                                }
+                                draft.aiTesting = true
+                                draft.aiTestStatus = ""
+                                Task {
+                                    do {
+                                        let models = try await GeminiClient.fetchAvailableModels(
+                                            apiKey: key,
+                                            baseURL: base,
+                                            proxyURL: proxy,
+                                            timeoutSeconds: timeout
+                                        )
+                                        await MainActor.run {
+                                            ai.applyFetchedModels(models)
+                                            draft.aiTesting = false
+                                            draft.aiTestStatus = "连接成功，已同步 \(models.count) 个可用模型"
+                                        }
+                                    } catch {
+                                        await MainActor.run {
+                                            draft.aiTesting = false
+                                            draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
+                                        }
+                                    }
+                                }
+                            }
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                            .disabled(draft.aiTesting)
+                        }
+                        .frame(width: 280, alignment: .trailing)
+                        if !draft.aiTestStatus.isEmpty {
+                            Text(draft.aiTestStatus)
+                                .font(.system(size: max(11, state.fontSize - 2.5)))
+                                .foregroundColor(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 280, alignment: .trailing)
+                        }
+                    }
+                    .frame(width: 280, alignment: .trailing)
+                }
+
+                Divider().background(Color(hex: pal.divider))
+
+                settingRow(
+                    title: "API Base URL",
+                    desc: "Gemini 官方地址，也可填兼容网关。",
+                    pal: pal
+                ) {
+                    TextField("https://generativelanguage.googleapis.com", text: $draft.aiBaseURL)
+                        .textFieldStyle(.plain)
+                        .clearInputOnEscape($draft.aiBaseURL)
+                        .font(.system(size: max(12, state.fontSize - 1)))
+                        .padding(.horizontal, 10)
+                        .frame(width: 280, height: 30)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                        .cornerRadius(6)
+                }
+
+                Divider().background(Color(hex: pal.divider))
+
+                Toggle("AI 回复后自动提炼下一步追问建议（点击填入可编辑）", isOn: $draft.aiAutoFollowUp)
                     .font(.system(size: max(12, state.fontSize - 1)))
-                    .padding(.horizontal, 10)
-                    .frame(width: 240, height: 30)
-                    .background(Color(hex: pal.bgElevated))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                    .cornerRadius(6)
+                    .foregroundColor(Color(hex: pal.text))
             }
+        }
 
-            Divider().background(Color(hex: pal.divider))
-
+        settingsCard(
+            title: "所有供应商共用",
+            subtitle: "下面两项不随 Gemini / Grok 切换，两边的请求都使用这里的值。",
+            pal: pal
+        ) {
             settingRow(
                 title: "AI 专用代理 (HTTP / SOCKS5)",
-                desc: "仅对 AI 请求生效，留空则跟随系统代理",
+                desc: "Gemini 和 Grok 的请求都走这里，留空则跟随系统代理。",
                 tip: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，也可直接填 127.0.0.1:7890。",
                 pal: pal
             ) {
                 TextField("如 http://127.0.0.1:7890", text: $draft.aiProxyURL)
                     .textFieldStyle(.plain)
+                    .clearInputOnEscape($draft.aiProxyURL)
                     .font(.system(size: max(12, state.fontSize - 1)))
                     .padding(.horizontal, 10)
-                    .frame(width: 240, height: 30)
+                    .frame(width: 280, height: 30)
                     .background(Color(hex: pal.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                     .cornerRadius(6)
@@ -406,38 +555,18 @@ struct SettingsDialogView: View {
 
             settingRow(
                 title: "请求超时 (秒)",
-                desc: "长思考或大文件分析建议设为 120 ~ 300 秒",
+                desc: "长回复或大文件分析建议 120 ~ 300 秒。",
                 pal: pal
             ) {
                 NumericStepperView(value: $draft.aiTimeoutSeconds, range: 30...600, palette: pal, fontSize: state.fontSize)
             }
         }
 
-        settingsCard(title: "模型、思考与快速提问", subtitle: "模型按置顶与使用频率排序；全局快速提问浮窗可替代 Alfred Chat", pal: pal) {
-            settingRow(title: "默认模型", desc: "新建对话与 Quick Chat 默认使用的模型", pal: pal) {
-                Picker("", selection: $draft.aiDefaultModel) {
-                    ForEach(state.ai.availableModels) { m in
-                        Text(m.displayName).tag(m.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 210)
-            }
-
-            Divider().background(Color(hex: pal.divider))
-
-            settingRow(title: "默认思考深度", desc: "控制模型推理预算（低 / 中 / 高）", pal: pal) {
-                Picker("", selection: $draft.aiThinkingLevel) {
-                    ForEach(ThinkingLevel.allCases) { lvl in
-                        Text(lvl.displayName).tag(lvl)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 180)
-            }
-
-            Divider().background(Color(hex: pal.divider))
-
+        settingsCard(
+            title: "Quick Chat 与提示词",
+            subtitle: "与供应商无关，主窗口和快速提问共用。",
+            pal: pal
+        ) {
             settingRow(
                 title: "Quick Chat 全局热键",
                 desc: "点击右侧框后直接按下组合键录制（默认 Ctrl+Alt+Space）",
@@ -467,12 +596,6 @@ struct SettingsDialogView: View {
 
             Divider().background(Color(hex: pal.divider))
 
-            Toggle("AI 回复后自动提炼下一步追问建议（点击填入可编辑）", isOn: $draft.aiAutoFollowUp)
-                .font(.system(size: max(12, state.fontSize - 1)))
-                .foregroundColor(Color(hex: pal.text))
-
-            Divider().background(Color(hex: pal.divider))
-
             VStack(alignment: .leading, spacing: 6) {
                 Text("系统提示词 (System Prompt)")
                     .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
@@ -481,7 +604,7 @@ struct SettingsDialogView: View {
                     .font(.system(size: max(11.5, state.fontSize - 2)))
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .frame(height: 64)
+                    .frame(height: 88)
                     .background(Color(hex: pal.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                     .cornerRadius(6)
@@ -521,6 +644,8 @@ struct SettingsDialogView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             right()
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: 280, alignment: .trailing)
         }
     }
 
@@ -547,7 +672,7 @@ struct SettingsDialogView: View {
         state.refreshTheme()
         state.reconfigureTimers()
         state.registerGlobalHotkey()
-        state.ai.updateCredentialsAndConfig(
+        ai.updateCredentialsAndConfig(
             apiKey: draft.aiApiKey,
             baseURL: draft.aiBaseURL,
             proxyURL: draft.aiProxyURL,
@@ -557,7 +682,11 @@ struct SettingsDialogView: View {
             quickHotkey: draft.aiQuickHotkey,
             quickHideOnBlur: draft.aiQuickHideOnBlur,
             autoFollowUpEnabled: draft.aiAutoFollowUp,
-            systemPrompt: draft.aiSystemPrompt
+            systemPrompt: draft.aiSystemPrompt,
+            provider: draft.aiProvider,
+            grokModelId: draft.aiGrokModelId,
+            grokThinkingLevel: draft.aiGrokThinkingLevel,
+            grokAPIKey: draft.aiGrokAPIKey
         )
         state.registerQuickChatHotkey()
         state.statusBarController?.rebuildMenu()
@@ -628,6 +757,7 @@ struct NumericStepperView: View {
 
             TextField("", text: $input.text)
                 .textFieldStyle(.plain)
+                .clearInputOnEscape($input.text)
                 .font(.system(size: max(12, fontSize - 1), weight: .medium).monospacedDigit())
                 .multilineTextAlignment(.center)
                 .frame(width: 36, height: 28)
@@ -768,7 +898,7 @@ struct HelpDialogView: View {
                         ("长会话快捷导航与首尾直达", "左侧提问圆点轨道（悬停预览/按天折叠）· 右下角顶/底跳转"),
                         ("切换模型 / 思考深度 / 联网搜索", "顶部模型下拉 / 低·中·高 / 联网开关"),
                         ("猜你想问续问建议", "点击填入编辑（非默认时追加），⌘点击直接发送"),
-                        ("API Key 安全存储", "本地 AES-GCM 加密存储（免系统钥匙串反复弹窗）"),
+                        ("API Key 安全存储", "Gemini 与 Grok 密钥都在登录钥匙串；不写入会话或配置"),
                         ("富媒体 Markdown", "KaTeX 公式、Mermaid 图表（支持放大窗口）、语法高亮、Callout、脚注与视频浮窗")
                     ], pal: pal)
                 }
@@ -895,6 +1025,7 @@ struct NoteEditorDialogView: View {
 
             TextField("例如：已读、已完成、待归档...", text: $draft.text)
                 .textFieldStyle(.plain)
+                .clearInputOnEscape($draft.text)
                 .font(.system(size: 13))
                 .padding(.horizontal, 10)
                 .frame(height: 34)
@@ -974,6 +1105,7 @@ struct SaveHistoryWorkspaceDialogView: View {
 
             TextField("输入新工作区名称...", text: $draft.name)
                 .textFieldStyle(.plain)
+                .clearInputOnEscape($draft.name)
                 .font(.system(size: 13))
                 .padding(.horizontal, 10)
                 .frame(height: 34)
@@ -1039,6 +1171,7 @@ struct RenameWorkspaceDialogView: View {
 
             TextField("输入新工作区名称...", text: $draft.name)
                 .textFieldStyle(.plain)
+                .clearInputOnEscape($draft.name)
                 .font(.system(size: 13))
                 .padding(.horizontal, 10)
                 .frame(height: 34)
@@ -1099,6 +1232,7 @@ struct RenameDiskFileDialogView: View {
             TextField("输入新文件名...", text: $draft.name)
                 .focused($fieldFocused)
                 .textFieldStyle(.plain)
+                .clearInputOnEscape($draft.name)
                 .font(.system(size: 13))
                 .padding(.horizontal, 10)
                 .frame(height: 34)
@@ -1149,45 +1283,31 @@ private struct ShortcutRecorderField: View {
     @StateObject private var recorder = ShortcutRecorderState()
 
     var body: some View {
-        HStack(spacing: 6) {
-            ZStack {
-                ShortcutRecorderBridge(
-                    shortcut: $shortcut,
-                    isRecording: $recorder.isRecording
-                )
-                HStack(spacing: 6) {
-                    Image(systemName: recorder.isRecording ? "record.circle" : "keyboard")
-                        .font(.system(size: 11))
-                        .foregroundColor(Color(hex: recorder.isRecording ? pal.accent : pal.icon))
-                    Text(displayText)
-                        .font(.system(size: max(11.5, fontSize - 1.5), weight: .medium))
-                        .foregroundColor(Color(hex: recorder.isRecording ? pal.accentText : (shortcut.isEmpty ? pal.textMuted : pal.textStrong)))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .allowsHitTesting(false)
-            }
-            .frame(width: 190, height: 30)
-            .background(Color(hex: pal.bgElevated))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color(hex: recorder.isRecording ? pal.focusBorder : pal.border), lineWidth: recorder.isRecording ? 1.5 : 1)
+        ZStack {
+            ShortcutRecorderBridge(
+                shortcut: $shortcut,
+                isRecording: $recorder.isRecording
             )
-            .cornerRadius(6)
-
-            if !shortcut.isEmpty && !recorder.isRecording {
-                Button {
-                    shortcut = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundColor(Color(hex: pal.textMuted))
-                }
-                .buttonStyle(.plain)
-                .help("清空并禁用快捷键")
+            HStack(spacing: 6) {
+                Image(systemName: recorder.isRecording ? "record.circle" : "keyboard")
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(hex: recorder.isRecording ? pal.accent : pal.icon))
+                Text(displayText)
+                    .font(.system(size: max(11.5, fontSize - 1.5), weight: .medium))
+                    .foregroundColor(Color(hex: recorder.isRecording ? pal.accentText : (shortcut.isEmpty ? pal.textMuted : pal.textStrong)))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 10)
+            .allowsHitTesting(false)
         }
+        .frame(width: 200, height: 30)
+        .background(Color(hex: pal.bgElevated))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(Color(hex: recorder.isRecording ? pal.focusBorder : pal.border), lineWidth: recorder.isRecording ? 1.5 : 1)
+        )
+        .cornerRadius(6)
     }
 
     private var displayText: String {

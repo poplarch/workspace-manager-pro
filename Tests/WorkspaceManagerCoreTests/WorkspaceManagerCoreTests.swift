@@ -19,6 +19,9 @@ struct TestRunner {
         print("Running AppKitSmokeTests...")
         try AppKitSmokeTests.run()
 
-        print("ALL 5 TEST SUITES PASSED!")
+        print("Running PipelineAndGapsTests...")
+        try PipelineAndGapsTests.run()
+
+        print("ALL 6 TEST SUITES PASSED!")
     }
 }

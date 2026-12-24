@@ -802,6 +802,16 @@ final class MediaPlayerPanelController: NSObject, NSWindowDelegate {
         panel?.isVisible == true
     }
 
+    func owns(_ window: NSWindow?) -> Bool {
+        guard let window, let panel else { return false }
+        return window === panel
+    }
+
+    func containsScreenPoint(_ point: NSPoint) -> Bool {
+        guard let panel, panel.isVisible else { return false }
+        return panel.frame.contains(point)
+    }
+
     func play(media: ParsedMediaLink) {
         currentURL = URL(string: media.originalURL)
         ensurePanel()
@@ -1356,6 +1366,16 @@ final class MermaidPreviewPanelController: NSObject, NSWindowDelegate {
         window?.isVisible == true
     }
 
+    func owns(_ window: NSWindow?) -> Bool {
+        guard let window, let preview = self.window else { return false }
+        return window === preview
+    }
+
+    func containsScreenPoint(_ point: NSPoint) -> Bool {
+        guard let window, window.isVisible else { return false }
+        return window.frame.contains(point)
+    }
+
     func show(code: String, palette: ThemePalette) {
         let win: NSWindow
         if let existing = window {
@@ -1370,6 +1390,8 @@ final class MermaidPreviewPanelController: NSObject, NSWindowDelegate {
             win.title = "Mermaid 图表预览"
             win.isReleasedWhenClosed = false
             win.minSize = NSSize(width: 480, height: 360)
+            win.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             win.delegate = self
             win.center()
             self.window = win
@@ -1473,6 +1495,8 @@ final class MermaidPreviewPanelController: NSObject, NSWindowDelegate {
         </html>
         """
         wv.loadHTMLString(html, baseURL: nil)
+        win.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        win.orderFrontRegardless()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

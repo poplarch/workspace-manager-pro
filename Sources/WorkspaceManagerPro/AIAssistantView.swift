@@ -6,6 +6,7 @@ import WorkspaceManagerCore
 private final class AIAssistantLocalState: ObservableObject {
     @Published var showWorkspacePicker: Bool = false
     @Published var showModelPopover: Bool = false
+    @Published var modelPickerProvider: AIProvider = .gemini
     @Published var modelSearchText: String = ""
     @Published var wsPickerSearch: String = ""
     @Published var wsPickerSource: String = "__ALL__"
@@ -132,6 +133,7 @@ struct AIAssistantView: View {
                     .foregroundColor(Color(hex: pal.textMuted))
                 TextField("搜索会话标题或内容...", text: $local.sessionSearchText)
                     .textFieldStyle(.plain)
+                    .clearInputOnEscape($local.sessionSearchText)
                     .font(.system(size: max(11.5, state.fontSize - 1.5)))
                     .foregroundColor(Color(hex: pal.text))
                 if !local.sessionSearchText.isEmpty {
@@ -343,13 +345,15 @@ struct AIAssistantView: View {
             // Header bar: Model selector (frequency sorted) + Thinking level + Quick actions
             HStack(spacing: 10) {
                 Button {
+                    let current = ai.activeSession?.provider ?? ai.config.provider
+                    local.modelPickerProvider = ai.chatModelChoices.contains(where: { $0.provider == current }) ? current : (ai.geminiReady ? .gemini : .grok)
                     local.showModelPopover.toggle()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(Color(hex: pal.accent))
-                        Text(ai.availableModels.first(where: { $0.id == currentModelId })?.displayName ?? currentModelId)
+                        Text(ai.chatModelChoices.first(where: { $0.provider == (session?.provider ?? ai.config.provider) && $0.modelId == currentModelId })?.displayName ?? currentModelId)
                             .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
                             .foregroundColor(Color(hex: pal.textStrong))
                         Image(systemName: "chevron.down")
@@ -1311,29 +1315,51 @@ struct AIAssistantView: View {
 
     @ViewBuilder
     private func modelPickerPopover(currentModelId: String, pal: ThemePalette) -> some View {
-        let filtered = ai.availableModels.filter { m in
-            let q = local.modelSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if q.isEmpty { return true }
-            return m.displayName.lowercased().contains(q) || m.id.lowercased().contains(q)
+        let sessionProvider = ai.activeSession?.provider ?? ai.config.provider
+        let query = local.modelSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = ai.chatModelChoices.filter { choice in
+            guard choice.provider == local.modelPickerProvider else { return false }
+            if query.isEmpty { return true }
+            return choice.displayName.lowercased().contains(query) || choice.modelId.lowercased().contains(query)
+        }
+        let providers = AIProvider.allCases.filter { provider in
+            ai.chatModelChoices.contains(where: { $0.provider == provider })
         }
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("选择 Gemini 模型（按使用频率排序）")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(hex: pal.textSec))
+                HStack(spacing: 6) {
+                    ForEach(providers, id: \.self) { provider in
+                        let selected = provider == local.modelPickerProvider
+                        Button {
+                            local.modelPickerProvider = provider
+                        } label: {
+                            Text(provider.displayName)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(Color(hex: selected ? pal.accentText : pal.textSec))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color(hex: selected ? pal.accentTint : pal.bgElevated))
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(Color(hex: selected ? pal.accent : pal.border), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
                 Spacer()
                 Button("刷新") {
                     Task {
-                        _ = try? await ai.refreshRemoteModels()
+                        await ai.refreshSignedInModelLists()
                     }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5))
                 .foregroundColor(Color(hex: pal.accentText))
+                .disabled(!ai.geminiReady && !ai.grokReady)
             }
 
             TextField("搜索模型...", text: $local.modelSearchText)
                 .textFieldStyle(.plain)
+                .clearInputOnEscape($local.modelSearchText)
                 .font(.system(size: 12.5))
                 .padding(.horizontal, 8)
                 .frame(height: 28)
@@ -1342,16 +1368,16 @@ struct AIAssistantView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(filtered) { m in
-                        let selected = m.id == currentModelId
+                    ForEach(filtered) { choice in
+                        let selected = choice.modelId == currentModelId && choice.provider == sessionProvider
                         HStack(spacing: 6) {
-                            Text(m.displayName)
+                            Text(choice.displayName)
                                 .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
                                 .foregroundColor(Color(hex: pal.textStrong))
                                 .lineLimit(1)
                             Spacer()
-                            if m.usageCount > 0 {
-                                Text("\(m.usageCount)次")
+                            if choice.usageCount > 0 {
+                                Text("\(choice.usageCount)次")
                                     .font(.system(size: 10.5).monospacedDigit())
                                     .foregroundColor(Color(hex: pal.textMuted))
                             }
@@ -1361,11 +1387,11 @@ struct AIAssistantView: View {
                                     .foregroundColor(Color(hex: pal.accent))
                             }
                             Button {
-                                ai.togglePinModel(m.id)
+                                ai.togglePinModel(choice.modelId)
                             } label: {
-                                Image(systemName: m.isPinned ? "star.fill" : "star")
+                                Image(systemName: choice.isPinned ? "star.fill" : "star")
                                     .font(.system(size: 11))
-                                    .foregroundColor(Color(hex: m.isPinned ? pal.accent : pal.textMuted))
+                                    .foregroundColor(Color(hex: choice.isPinned ? pal.accent : pal.textMuted))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1375,7 +1401,7 @@ struct AIAssistantView: View {
                         .cornerRadius(5)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            ai.selectModel(m.id)
+                            ai.selectChatModel(provider: choice.provider, modelId: choice.modelId)
                             local.showModelPopover = false
                         }
                     }
@@ -1484,6 +1510,7 @@ struct AIAssistantView: View {
 
             TextField("过滤文件名 / 工作区 / 拼音 / ext:pdf...", text: $local.wsPickerSearch)
                 .textFieldStyle(.plain)
+                .clearInputOnEscape($local.wsPickerSearch)
                 .font(.system(size: 12.5))
                 .padding(.horizontal, 9)
                 .frame(height: 30)
@@ -2499,6 +2526,12 @@ private struct InlineSessionRenameField: NSViewRepresentable {
                 return true
             }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                guard !textView.hasMarkedText() else { return false }
+                if !textView.string.isEmpty {
+                    textView.string = ""
+                    parent.text = ""
+                    return true
+                }
                 didFinish = true
                 parent.onCancel()
                 return true

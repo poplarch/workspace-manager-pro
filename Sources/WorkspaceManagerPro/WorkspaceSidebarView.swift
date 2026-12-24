@@ -66,6 +66,7 @@ struct WorkspaceSidebarView: View {
                 TextField("新工作区名称...", text: $local.newWorkspaceName)
                     .focused($isNewWsFocused)
                     .textFieldStyle(.plain)
+                    .clearInputOnEscape($local.newWorkspaceName)
                     .font(.system(size: state.fontSize))
                     .foregroundColor(Color(hex: pal.text))
                     .padding(.horizontal, 10)
@@ -147,6 +148,7 @@ struct WorkspaceSidebarView: View {
                     state.renameWorkspace(oldName: target, newName: next)
                 })
                 .focused($editingWsFocus, equals: ws.name)
+                .clearInputOnEscape($local.editingNewName)
                 .onExitCommand {
                     state.inlineEditingWorkspaceName = nil
                 }

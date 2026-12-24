@@ -13,7 +13,7 @@ APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 DMG_PATH="$DIST_DIR/WorkspaceManagerPro-v${VERSION}-macOS-universal.dmg"
 
 echo "==> Running automated test suites..."
-swift run --build-system native WorkspaceManagerCoreTestRunner
+bash "$ROOT_DIR/scripts/run_tests.sh"
 
 echo "==> Building Release universal binary (arm64 + x86_64) for macOS 13.0+..."
 swift build --build-system native -c release --product WorkspaceManagerPro --arch arm64

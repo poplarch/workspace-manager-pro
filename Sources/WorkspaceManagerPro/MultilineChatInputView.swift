@@ -65,7 +65,8 @@ struct MultilineChatInputView: NSViewRepresentable {
         applyAppearance(to: textView)
         textView.placeholderText = placeholder
 
-        if textView.string != text {
+        let composing = textView.hasMarkedText()
+        if !composing && textView.string != text {
             context.coordinator.isUpdatingFromParent = true
             if text.isEmpty {
                 textView.breakUndoCoalescing()
@@ -90,6 +91,7 @@ struct MultilineChatInputView: NSViewRepresentable {
     }
 
     private func applyAppearance(to textView: ChatInputNSTextView) {
+        guard !textView.hasMarkedText() else { return }
         let font = NSFont.systemFont(ofSize: fontSize)
         textView.font = font
         textView.textColor = NSColor(Color(hex: textColorHex))
@@ -114,6 +116,10 @@ struct MultilineChatInputView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard !isUpdatingFromParent, let tv = textView else { return }
+            if tv.hasMarkedText() {
+                recalculateHeight()
+                return
+            }
             if parent.text != tv.string {
                 parent.text = tv.string
             }
@@ -159,10 +165,24 @@ struct MultilineChatInputView: NSViewRepresentable {
                 }
                 return true
             }
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)),
-               let onEscape = parent.onEscape {
-                onEscape()
-                return true
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if textView.hasMarkedText() {
+                    return false
+                }
+                if !textView.string.isEmpty {
+                    isUpdatingFromParent = true
+                    textView.breakUndoCoalescing()
+                    localUndoManager.removeAllActions()
+                    textView.string = ""
+                    textView.setSelectedRange(NSRange(location: 0, length: 0))
+                    parent.text = ""
+                    textView.needsDisplay = true
+                    isUpdatingFromParent = false
+                    recalculateHeight()
+                    return true
+                }
+                parent.onEscape?()
+                return parent.onEscape != nil
             }
             return false
         }
@@ -176,7 +196,7 @@ final class ChatInputNSTextView: NSTextView {
     private var lastEditWasDeletion: Bool? = nil
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        if lastEditWasDeletion == true {
+        if lastEditWasDeletion == true && !hasMarkedText() {
             breakUndoCoalescing()
         }
         lastEditWasDeletion = false

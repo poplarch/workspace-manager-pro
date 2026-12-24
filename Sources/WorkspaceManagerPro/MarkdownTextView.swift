@@ -66,6 +66,10 @@ struct MarkdownTextView: View {
                 MediaPlayerPanelController.shared.play(media: media)
                 return .handled
             }
+            if url.scheme == "http" || url.scheme == "https" {
+                NSWorkspace.shared.open(url)
+                return .handled
+            }
             return .systemAction
         })
     }
@@ -678,6 +682,23 @@ struct MarkdownTextView: View {
                 }
             }
 
+            // Bare http(s) URL
+            if let urlRange = markdownBareURLRange(in: raw, from: idx) {
+                let urlStr = String(raw[urlRange])
+                if let url = URL(string: urlStr) {
+                    flushBuffer()
+                    var linkSeg = AttributedString(urlStr)
+                    var font = Font.system(size: size, weight: bold ? .semibold : .regular)
+                    if italic { font = font.italic() }
+                    linkSeg.font = font
+                    linkSeg.foregroundColor = Color(hex: palette.accent)
+                    linkSeg.link = url
+                    result.append(linkSeg)
+                    idx = urlRange.upperBound
+                    continue
+                }
+            }
+
             // Link [title](url)
             if ch == "[" {
                 let afterOpen = raw.index(after: idx)
@@ -938,6 +959,18 @@ enum MarkdownClipboardHelper {
                     continue
                 }
             }
+            if let urlRange = markdownBareURLRange(in: raw, from: idx), let url = URL(string: String(raw[urlRange])) {
+                flush()
+                let font = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+                out.append(NSAttributedString(string: String(raw[urlRange]), attributes: [
+                    .font: font,
+                    .foregroundColor: linkColor,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .link: url
+                ]))
+                idx = urlRange.upperBound
+                continue
+            }
             if ch == "[", let closeB = raw[raw.index(after: idx)...].firstIndex(of: "]") {
                 let afterB = raw.index(after: closeB)
                 if afterB < raw.endIndex, raw[afterB] == "(",
@@ -975,6 +1008,29 @@ enum MarkdownClipboardHelper {
         flush()
         return out
     }
+}
+
+private func markdownBareURLRange(in raw: String, from idx: String.Index) -> Range<String.Index>? {
+        let rest = raw[idx...]
+        guard rest.hasPrefix("https://") || rest.hasPrefix("http://") else { return nil }
+        var end = idx
+        while end < raw.endIndex {
+            let ch = raw[end]
+            if ch.isWhitespace || "<>\"'，。；、）)】".contains(ch) { break }
+            end = raw.index(after: end)
+        }
+        while end > idx {
+            let prev = raw.index(before: end)
+            if ".,;:!?".contains(raw[prev]) {
+                end = prev
+            } else {
+                break
+            }
+        }
+        guard end > idx else { return nil }
+        let urlStr = String(raw[idx..<end])
+        guard let url = URL(string: urlStr), url.host != nil else { return nil }
+        return idx..<end
 }
 
 private final class CopyFeedbackState: ObservableObject {

@@ -117,5 +117,181 @@ enum CoreUtilsTests {
             "dominant folder workspace name"
         )
         print("  [PASS] history_workspace_name_suggester")
+        try allPrefixFilter()
+    }
+
+    private static func allPrefixFilter() throws {
+        try withTempDir { tmp in
+            let weekly = tmp.appendingPathComponent("项目周报.docx")
+            let finance = tmp.appendingPathComponent("财务报表.xlsx")
+            let pdf = tmp.appendingPathComponent("报告.pdf")
+            try Data("a".utf8).write(to: weekly)
+            try Data("b".utf8).write(to: finance)
+            try Data("c".utf8).write(to: pdf)
+            var current = FileEntry.fromPath(weekly.path)
+            current.sourceWorkspace = "甲"
+            var other = FileEntry.fromPath(finance.path)
+            other.sourceWorkspace = "乙"
+            var pdfEntry = FileEntry.fromPath(pdf.path)
+            pdfEntry.sourceWorkspace = "乙"
+            let currentEntries = [current]
+            let everyone = [current, other, pdfEntry]
+
+            func matching(_ query: String, in entries: [FileEntry]) -> [FileEntry] {
+                guard !query.isEmpty else { return entries }
+                return entries.filter { $0.matches(query: query) }
+            }
+
+            let localHit = WorkspaceFilter.apply(
+                query: "周报",
+                currentEntries: currentEntries,
+                otherWorkspaceMatches: { _ in
+                    expect(false, "local hit must not scan other workspaces")
+                    return []
+                },
+                allWorkspaceMatches: { _ in
+                    expect(false, "local hit is not a global search")
+                    return []
+                }
+            )
+            expectEqual(localHit.isGlobalSearch, false, "plain query stays in the current workspace")
+            expectEqual(localHit.fallbackCount, 0, "local hit has no fallback")
+            expectEqual(localHit.entries.map(\.name), ["项目周报.docx"], "local hit keeps the current file")
+
+            var otherQuery = ""
+            let localMiss = WorkspaceFilter.apply(
+                query: "财务",
+                currentEntries: currentEntries,
+                otherWorkspaceMatches: { query in
+                    otherQuery = query
+                    return matching(query, in: everyone.filter { $0.sourceWorkspace != "甲" })
+                },
+                allWorkspaceMatches: { _ in
+                    expect(false, "fallback must not switch to the global list")
+                    return []
+                }
+            )
+            expectEqual(otherQuery, "财务", "fallback uses the original query")
+            expectEqual(localMiss.isGlobalSearch, false, "fallback does not activate global search")
+            expectEqual(localMiss.entries, [], "fallback does not replace the current list")
+            expectEqual(localMiss.fallbackCount, 1, "fallback only counts the other workspace")
+
+            var globalQuery = ""
+            let global = WorkspaceFilter.apply(
+                query: "  ALL:财务  ",
+                currentEntries: currentEntries,
+                otherWorkspaceMatches: { _ in
+                    expect(false, "all: must not use the fallback scan")
+                    return []
+                },
+                allWorkspaceMatches: { query in
+                    globalQuery = query
+                    return matching(query, in: everyone)
+                }
+            )
+            expectEqual(globalQuery, "财务", "all: is stripped once and trimmed")
+            expectEqual(global.isGlobalSearch, true, "all: is a global search")
+            expectEqual(global.fallbackCount, 0, "global search clears the fallback count")
+            expectEqual(global.entries.map(\.name), ["财务报表.xlsx"], "all: returns matches from every workspace")
+
+            var nestedQuery = ""
+            _ = WorkspaceFilter.apply(
+                query: "all:all:pdf",
+                currentEntries: currentEntries,
+                otherWorkspaceMatches: { _ in [] },
+                allWorkspaceMatches: { query in
+                    nestedQuery = query
+                    return matching(query, in: everyone)
+                }
+            )
+            expectEqual(nestedQuery, "all:pdf", "a second all: is left for the normal scorer")
+            expectEqual(
+                everyone.filter { $0.matches(query: "all:pdf") }.count,
+                0,
+                "all:pdf is not an extension query"
+            )
+
+            var spacedQuery = ""
+            let spaced = WorkspaceFilter.apply(
+                query: "all:周报 | 财务",
+                currentEntries: currentEntries,
+                otherWorkspaceMatches: { _ in [] },
+                allWorkspaceMatches: { query in
+                    spacedQuery = query
+                    return matching(query, in: everyone)
+                }
+            )
+            expectEqual(spacedQuery, "周报 | 财务", "spaces around the pipe stay in the subquery")
+            expectEqual(spaced.entries, [], "spaced pipe stays AND inside all:")
+
+            let either = WorkspaceFilter.apply(
+                query: "all:周报|财务",
+                currentEntries: currentEntries,
+                otherWorkspaceMatches: { _ in [] },
+                allWorkspaceMatches: { query in matching(query, in: everyone) }
+            )
+            expectEqual(
+                either.entries.map(\.name),
+                ["项目周报.docx", "财务报表.xlsx"],
+                "all: keeps OR when the pipe has no spaces"
+            )
+        }
+        print("  [PASS] all_prefix_filter")
+        historyScanContracts()
+    }
+
+    private static func historyScanContracts() {
+        let older = ["/work/a.txt", "/work/b.txt", "/work/c.txt", "/work/d.txt", "/work/newest.txt"]
+        let times = [
+            "/work/a.txt": 10.0,
+            "/work/b.txt": 40.0,
+            "/work/c.txt": 30.0,
+            "/work/d.txt": 20.0,
+            "/work/newest.txt": 100.0
+        ]
+        let ranked = RecentHistoryService.assemble(
+            spotlightLines: older,
+            maxScan: 2,
+            isFile: { _ in true },
+            modificationTime: { times[$0] ?? 0 }
+        )
+        expect(ranked.contains("/work/newest.txt"), "a newer file is kept even when it arrives late")
+        expectEqual(ranked, ["/work/newest.txt", "/work/b.txt"], "only the configured number of newest files are kept")
+        expect(
+            !RecentHistoryService.assemble(
+                spotlightLines: ["/Users/a/Library/secret.txt", "/ok/file.txt"],
+                maxScan: 5,
+                isFile: { _ in true },
+                modificationTime: { _ in 1 }
+            ).contains("/Users/a/Library/secret.txt"),
+            "Library paths stay excluded"
+        )
+
+        expectEqual(HistoryScanGeneration.shouldPublish(scan: 1, current: 2), false, "an older scan is not published")
+        expectEqual(HistoryScanGeneration.shouldPublish(scan: 2, current: 2), true, "the latest scan is published")
+
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["5"]
+        let timed = BoundedProcess.run(sleeper, timeout: 0.15)
+        expectEqual(timed, .timedOut, "a hung process is timed out")
+        expectEqual(sleeper.isRunning, false, "timed out process is no longer running")
+
+        let echo = Process()
+        echo.executableURL = URL(fileURLWithPath: "/bin/echo")
+        echo.arguments = ["hello-scan"]
+        guard case .exited(let status, let output) = BoundedProcess.run(echo, timeout: 2) else {
+            expect(false, "echo should exit")
+            return
+        }
+        expectEqual(status, 0, "echo exits successfully")
+        expectEqual(String(data: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), "hello-scan", "echo output is kept")
+        print("  [PASS] history_scan_contracts")
+
+        expectEqual(BatchOpen.confirmation(validCount: 9, skipBatchConfirm: true), .alreadyConfirmed, "an already confirmed restore does not ask again")
+        expectEqual(BatchOpen.confirmation(validCount: 9, skipBatchConfirm: false), .needsConfirmation, "more than 8 files need confirmation")
+        expectEqual(BatchOpen.confirmation(validCount: 8, skipBatchConfirm: false), .proceed, "8 files do not need the batch confirm")
+        expectEqual(BatchOpen.confirmation(validCount: 8, skipBatchConfirm: true), .proceed, "8 files do not record a skipped confirm")
+        print("  [PASS] batch_open_confirm")
     }
 }

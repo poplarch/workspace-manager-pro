@@ -169,12 +169,25 @@ public struct AIMessage: Identifiable, Codable, Hashable {
     }
 }
 
+public enum AIProvider: String, Codable, Hashable, CaseIterable {
+    case gemini
+    case grok
+
+    public var displayName: String {
+        switch self {
+        case .gemini: return "Gemini"
+        case .grok: return "Grok"
+        }
+    }
+}
+
 public struct AIChatSession: Identifiable, Codable, Hashable {
     public let id: UUID
     public var title: String
     public let createdAt: TimeInterval
     public var updatedAt: TimeInterval
     public var modelId: String
+    public var provider: AIProvider
     public var thinkingLevel: ThinkingLevel
     public var isPinned: Bool
     public var isArchived: Bool
@@ -188,6 +201,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         createdAt: TimeInterval = Date().timeIntervalSince1970,
         updatedAt: TimeInterval = Date().timeIntervalSince1970,
         modelId: String = "gemini-3-flash-preview",
+        provider: AIProvider = .gemini,
         thinkingLevel: ThinkingLevel = .medium,
         isPinned: Bool = false,
         isArchived: Bool = false,
@@ -200,6 +214,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.modelId = modelId
+        self.provider = provider
         self.thinkingLevel = thinkingLevel
         self.isPinned = isPinned
         self.isArchived = isArchived
@@ -215,6 +230,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         createdAt = try c.decodeIfPresent(TimeInterval.self, forKey: .createdAt) ?? Date().timeIntervalSince1970
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? Date().timeIntervalSince1970
         modelId = try c.decodeIfPresent(String.self, forKey: .modelId) ?? "gemini-3-flash-preview"
+        provider = try c.decodeIfPresent(AIProvider.self, forKey: .provider) ?? .gemini
         thinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
@@ -229,6 +245,9 @@ public struct AIConfig: Codable, Equatable {
     public var proxyURL: String = ""
     public var timeoutSeconds: Int = 120
     public var defaultModelId: String = "gemini-3-flash-preview"
+    public var provider: AIProvider = .gemini
+    public var grokModelId: String = GrokTransport.defaultModelId
+    public var grokThinkingLevel: ThinkingLevel = .medium
     public var thinkingLevel: ThinkingLevel = .medium
     public var webSearchEnabled: Bool = true
     public var quickChatHotkey: String = "Ctrl+Alt+Space"
@@ -257,6 +276,7 @@ public struct AIConfig: Codable, Equatable {
     public var modelUsageCounts: [String: Int] = [:]
     public var pinnedModels: [String] = []
     public var cachedRemoteModels: [String: String] = [:]
+    public var cachedGrokModelIDs: [String] = []
 
     public init() {}
 
@@ -266,6 +286,9 @@ public struct AIConfig: Codable, Equatable {
         proxyURL = try c.decodeIfPresent(String.self, forKey: .proxyURL) ?? ""
         timeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? 120
         defaultModelId = try c.decodeIfPresent(String.self, forKey: .defaultModelId) ?? "gemini-3-flash-preview"
+        provider = try c.decodeIfPresent(AIProvider.self, forKey: .provider) ?? .gemini
+        grokModelId = try c.decodeIfPresent(String.self, forKey: .grokModelId) ?? GrokTransport.defaultModelId
+        grokThinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .grokThinkingLevel) ?? .medium
         thinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium
         webSearchEnabled = try c.decodeIfPresent(Bool.self, forKey: .webSearchEnabled) ?? true
         quickChatHotkey = try c.decodeIfPresent(String.self, forKey: .quickChatHotkey) ?? "Ctrl+Alt+Space"
@@ -277,5 +300,6 @@ public struct AIConfig: Codable, Equatable {
         modelUsageCounts = try c.decodeIfPresent([String: Int].self, forKey: .modelUsageCounts) ?? [:]
         pinnedModels = try c.decodeIfPresent([String].self, forKey: .pinnedModels) ?? []
         cachedRemoteModels = try c.decodeIfPresent([String: String].self, forKey: .cachedRemoteModels) ?? [:]
+        cachedGrokModelIDs = try c.decodeIfPresent([String].self, forKey: .cachedGrokModelIDs) ?? []
     }
 }

@@ -175,5 +175,255 @@ enum RepositoryAndFilesTests {
             }
             print("  [PASS] file_content_extractor")
         }
+
+        try withTempDir { tmp in
+            let repo = WorkspaceRepository(customBaseDir: tmp)
+            for bad in ["../escaped", "a/b", "a\\b", ".", "..", "foo/../../x"] {
+                expectEqual(repo.createWorkspaceList(named: bad), false, "reject workspace name \(bad)")
+            }
+            let escaped = repo.baseDir.appendingPathComponent("escaped.txt")
+            expect(!FileManager.default.fileExists(atPath: escaped.path), "rejected name does not write outside Sessions")
+            expect(!FileManager.default.fileExists(atPath: repo.sessionDir.appendingPathComponent("a").path), "rejected slash name does not create a subdirectory")
+            expect(repo.listWorkspaces().isEmpty, "rejected names do not create workspaces")
+
+            expectEqual(repo.createWorkspaceList(named: "  正常  "), true, "create trims a valid name")
+            expectEqual(
+                repo.inspectFileList(url: repo.wsURL("正常")),
+                .paths([]),
+                "new workspace file is an empty path list"
+            )
+
+            repo.togglePin("正常")
+            expectEqual(repo.renameWorkspaceList(from: "正常", to: "新名"), .renamed, "rename moves the list file")
+            expect(repo.isPinned("新名"), "rename updates the pin after the file moves")
+            expect(!repo.isPinned("正常"), "rename drops the old pin")
+            expect(FileManager.default.fileExists(atPath: repo.wsURL("新名").path), "new list file exists")
+            expect(!FileManager.default.fileExists(atPath: repo.wsURL("正常").path), "old list file is gone")
+
+            let iniBefore = try Data(contentsOf: repo.iniFile)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: repo.sessionDir.path)
+            let failed = repo.renameWorkspaceList(from: "新名", to: "写不进")
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: repo.sessionDir.path)
+            expectEqual(failed, .failed, "unwritable Sessions directory fails the rename")
+            expectEqual(try Data(contentsOf: repo.iniFile), iniBefore, "failed rename does not rewrite ini")
+            expect(repo.isPinned("新名"), "failed rename keeps the old pin")
+            expect(!repo.isPinned("写不进"), "failed rename does not pin the new name")
+            expect(FileManager.default.fileExists(atPath: repo.wsURL("新名").path), "failed rename leaves the list file")
+            expect(!FileManager.default.fileExists(atPath: repo.wsURL("写不进").path), "failed rename creates no new list file")
+
+            let blank = WorkspaceCommands.create(repo: repo, name: "   ")
+            expectEqual(blank, WorkspaceNameCommand(), "blank create does nothing")
+
+            let rejected = WorkspaceCommands.create(repo: repo, name: "a/b")
+            expectEqual(rejected.statusMessage, "工作区名称无效", "create reports an invalid name")
+            expectEqual(rejected.refreshList, false, "invalid create does not refresh")
+            expectEqual(rejected.selectName, nil, "invalid create does not select")
+
+            let created = WorkspaceCommands.create(repo: repo, name: "  甲  ")
+            expectEqual(created.statusMessage, "已创建工作区 [甲]", "create reports the trimmed name")
+            expectEqual(created.selectName, "甲", "create selects the new workspace")
+            expectEqual(created.refreshList, true, "create refreshes the list")
+
+            _ = WorkspaceCommands.create(repo: repo, name: "乙")
+            let blocked = WorkspaceCommands.rename(repo: repo, oldName: "甲", newName: "乙", selectedName: "甲")
+            expectEqual(blocked.statusMessage, "工作区 [乙] 已存在", "rename reports an existing name")
+            expectEqual(blocked.refreshList, false, "existing name does not refresh")
+            expectEqual(blocked.selectName, nil, "existing name does not change selection")
+            expect(FileManager.default.fileExists(atPath: repo.wsURL("甲").path), "blocked rename keeps the source")
+
+            let same = WorkspaceCommands.rename(repo: repo, oldName: "甲", newName: "甲", selectedName: "甲")
+            expectEqual(same, WorkspaceNameCommand(), "same name is a no-op")
+
+            let moved = WorkspaceCommands.rename(repo: repo, oldName: "甲", newName: "丙", selectedName: "乙")
+            expectEqual(moved.statusMessage, "已重命名工作区为 [丙]", "rename reports success")
+            expectEqual(moved.refreshList, true, "successful rename refreshes")
+            expectEqual(moved.selectName, nil, "rename does not steal selection from another workspace")
+
+            let selectedMove = WorkspaceCommands.rename(repo: repo, oldName: "丙", newName: "丁", selectedName: "丙")
+            expectEqual(selectedMove.selectName, "丁", "rename selects the new name when it was selected")
+            expectEqual(selectedMove.statusMessage, "已重命名工作区为 [丁]", "selected rename reports the new name")
+
+            let iniBeforeCommand = try Data(contentsOf: repo.iniFile)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: repo.sessionDir.path)
+            let commandFailed = WorkspaceCommands.rename(repo: repo, oldName: "丁", newName: "戊", selectedName: "丁")
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: repo.sessionDir.path)
+            expectEqual(commandFailed.statusMessage, "重命名工作区失败", "failed rename reports failure")
+            expectEqual(commandFailed.refreshList, false, "failed rename does not refresh")
+            expectEqual(commandFailed.selectName, nil, "failed rename does not change selection")
+            expectEqual(try Data(contentsOf: repo.iniFile), iniBeforeCommand, "failed command does not rewrite ini")
+            expect(FileManager.default.fileExists(atPath: repo.wsURL("丁").path), "failed command leaves the selected workspace file")
+            print("  [PASS] workspace_name_and_rename")
+        }
+
+        try withTempDir { tmp in
+            let sessions = tmp.appendingPathComponent("Sessions", isDirectory: true)
+            try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+            let list = sessions.appendingPathComponent("保持.txt")
+            let listBody = Data("/tmp/keep.txt\n".utf8)
+            try listBody.write(to: list)
+            let notes = tmp.appendingPathComponent("file_notes.json")
+            let notesBody = Data("{\"keep\":\"yes\"}".utf8)
+            try notesBody.write(to: notes)
+            let brokenDir = sessions.appendingPathComponent("ai_sessions", isDirectory: true)
+            try FileManager.default.createDirectory(at: brokenDir, withIntermediateDirectories: true)
+            try Data("{bad".utf8).write(to: brokenDir.appendingPathComponent("broken.json"))
+
+            _ = WorkspaceRepository(customBaseDir: tmp)
+            expectEqual(try Data(contentsOf: list), listBody, "manifest creation does not change a workspace list")
+            expectEqual(try Data(contentsOf: notes), notesBody, "manifest creation does not change notes")
+            let manifestURL = tmp.appendingPathComponent("manifest.json")
+            expect(FileManager.default.fileExists(atPath: manifestURL.path), "manifest is at the data root")
+            expect(
+                !FileManager.default.fileExists(atPath: sessions.appendingPathComponent("manifest.json").path),
+                "manifest is not inside Sessions"
+            )
+            let manifest = try JSONDecoder().decode(WorkspaceDataManifest.self, from: Data(contentsOf: manifestURL))
+            expectEqual(manifest.schemaVersion, 1, "schema version is 1")
+            expectEqual(manifest.appVersion, APP_VERSION, "manifest records the app version")
+            expectEqual(
+                WorkspaceRepository(customBaseDir: tmp).listWorkspaces().map(\.name),
+                ["保持"],
+                "manifest is not listed as a workspace"
+            )
+            let manifestBody = try Data(contentsOf: manifestURL)
+            _ = WorkspaceRepository(customBaseDir: tmp)
+            expectEqual(try Data(contentsOf: list), listBody, "opening again does not change the workspace list")
+            expectEqual(try Data(contentsOf: manifestURL), manifestBody, "an existing manifest is left unchanged")
+            print("  [PASS] data_manifest")
+        }
+
+        expectEqual(WorkspaceLoad.decision(load: .missing, loadToken: 1, currentToken: 1), .discard, "missing list is not applied")
+        expectEqual(WorkspaceLoad.decision(load: .unreadable, loadToken: 1, currentToken: 1), .discard, "unreadable list is not applied")
+        expectEqual(WorkspaceLoad.decision(load: .paths(["/tmp/a"]), loadToken: 1, currentToken: 2), .discard, "stale load token is discarded")
+        expectEqual(WorkspaceLoad.decision(load: .paths(["/tmp/a"]), loadToken: 2, currentToken: 2), .apply(["/tmp/a"]), "current readable load is applied")
+        expectEqual(WorkspaceLoad.decision(load: .paths([]), loadToken: 3, currentToken: 3), .apply([]), "a readable empty file is a real empty list")
+        try withTempDir { tmp in
+            let repo = WorkspaceRepository(customBaseDir: tmp)
+            let url = repo.wsURL("保持")
+            let body = Data("/tmp/keep.txt\n".utf8)
+            try body.write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+            let load = repo.inspectFileList(url: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+            expectEqual(load, .unreadable, "protected workspace list is unreadable")
+            expectEqual(WorkspaceLoad.decision(load: load, loadToken: 1, currentToken: 1), .discard, "unreadable load is not saved as empty")
+            expectEqual(try Data(contentsOf: url), body, "discarding a failed load does not rewrite the file")
+        }
+        print("  [PASS] workspace_load_decision")
+
+        try withTempDir { tmp in
+            let repo = WorkspaceRepository(customBaseDir: tmp)
+            let docs = tmp.appendingPathComponent("docs", isDirectory: true)
+            try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+            let source = docs.appendingPathComponent("旧文件.txt")
+            try Data("body".utf8).write(to: source)
+            let oldPath = source.path
+            repo.saveFileList(url: repo.wsURL("甲"), paths: [oldPath, docs.appendingPathComponent("其他.txt").path])
+            repo.saveFileList(url: repo.wsURL("乙"), paths: [oldPath])
+            repo.setNotes(paths: [oldPath], note: "备注")
+
+            let occupied = docs.appendingPathComponent("已存在.txt")
+            try Data("taken".utf8).write(to: occupied)
+            let listsBefore = (
+                try Data(contentsOf: repo.wsURL("甲")),
+                try Data(contentsOf: repo.wsURL("乙"))
+            )
+            let notesBefore = try Data(contentsOf: repo.notesFile)
+            expectEqual(
+                UserFileGateway.renameDiskFile(repo: repo, oldPath: oldPath, newFileName: "已存在.txt"),
+                .destinationExists,
+                "rename refuses an existing destination"
+            )
+            expectEqual(try Data(contentsOf: repo.wsURL("甲")), listsBefore.0, "blocked rename leaves the first list")
+            expectEqual(try Data(contentsOf: repo.wsURL("乙")), listsBefore.1, "blocked rename leaves the second list")
+            expectEqual(try Data(contentsOf: repo.notesFile), notesBefore, "blocked rename leaves notes")
+            expect(FileManager.default.fileExists(atPath: oldPath), "blocked rename leaves the original file")
+            expectEqual(try String(contentsOf: occupied, encoding: .utf8), "taken", "blocked rename leaves the destination file")
+
+            let renamed = UserFileGateway.renameDiskFile(repo: repo, oldPath: oldPath, newFileName: "新文件.txt")
+            let newPath = docs.appendingPathComponent("新文件.txt").path
+            expectEqual(renamed, .renamed(newPath: newPath), "rename returns the new path")
+            expect(!FileManager.default.fileExists(atPath: oldPath), "renamed file is gone from the old path")
+            expectEqual(try String(contentsOf: URL(fileURLWithPath: newPath), encoding: .utf8), "body", "renamed file keeps its contents")
+            expectEqual(repo.loadFileList(url: repo.wsURL("甲")), [newPath, docs.appendingPathComponent("其他.txt").path], "first list uses the new path")
+            expectEqual(repo.loadFileList(url: repo.wsURL("乙")), [newPath], "second list uses the new path")
+            expectEqual(repo.getNote(for: newPath), "备注", "note follows the new path")
+            expectEqual(repo.getNote(for: oldPath), "", "old note key is gone")
+
+            let previous = [oldPath]
+            repo.saveFileList(url: repo.wsURL("甲"), paths: previous)
+            try Data("keep".utf8).write(to: source)
+            let removal = WorkspaceListEdits.removal(order: previous, selected: [oldPath])
+            expectEqual(removal.removed, [oldPath], "list removal records the path")
+            repo.saveFileList(url: repo.wsURL("甲"), paths: removal.remaining)
+            expect(FileManager.default.fileExists(atPath: oldPath), "removing a list row leaves the file")
+            expectEqual(repo.loadFileList(url: repo.wsURL("甲")), [], "removed path is gone from the list")
+            repo.saveFileList(url: repo.wsURL("甲"), paths: previous)
+            expectEqual(repo.loadFileList(url: repo.wsURL("甲")), [oldPath], "undo puts the path back")
+            expect(FileManager.default.fileExists(atPath: oldPath), "undo does not need to recreate the file")
+            print("  [PASS] user_file_gateway")
+        }
+
+        try withTempDir { tmp in
+            let repo = WorkspaceRepository(customBaseDir: tmp)
+            let docs = tmp.appendingPathComponent("docs", isDirectory: true)
+            try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+            let source = docs.appendingPathComponent("shared.txt")
+            try Data("shared".utf8).write(to: source)
+            let path = source.path
+            let keepA = docs.appendingPathComponent("keep-a.txt").path
+            let keepB = docs.appendingPathComponent("keep-b.txt").path
+            repo.saveFileList(url: repo.wsURL("甲"), paths: [path, keepA])
+            repo.saveFileList(url: repo.wsURL("乙"), paths: [path, keepB])
+            repo.setNotes(paths: [path], note: "待删")
+
+            let moved = UserFileGateway.trashEverywhere(repo: repo, paths: [path], trasher: RelocatingTrash())
+            expectEqual(moved.trashed, [path], "fake trash reports the path")
+            expectEqual(moved.failures, [], "fake trash has no failure")
+            expectEqual(moved.lists, .updated, "both lists update")
+            expect(!FileManager.default.fileExists(atPath: path), "trashed file leaves its original path")
+            expectEqual(repo.loadFileList(url: repo.wsURL("甲")), [keepA], "first workspace drops only the trashed path")
+            expectEqual(repo.loadFileList(url: repo.wsURL("乙")), [keepB], "second workspace drops only the trashed path")
+            expectEqual(repo.getNote(for: path), "", "trashed path note is removed")
+
+            let again = docs.appendingPathComponent("again.txt")
+            try Data("again".utf8).write(to: again)
+            let againPath = again.path
+            repo.saveFileList(url: repo.wsURL("1"), paths: [againPath, keepA])
+            repo.saveFileList(url: repo.wsURL("2"), paths: [againPath, keepB])
+            repo.setNotes(paths: [againPath], note: "留下")
+            let secondURL = repo.wsURL("2")
+            let secondBefore = try Data(contentsOf: secondURL)
+            let partial = UserFileGateway.trashEverywhere(
+                repo: repo,
+                paths: [againPath],
+                trasher: RelocatingTrash(),
+                saveList: { url, paths in
+                    if url.lastPathComponent == "2.txt" { return false }
+                    return repo.saveFileList(url: url, paths: paths)
+                }
+            )
+            expectEqual(partial.trashed, [againPath], "the file is trashed before the list write")
+            expect(!FileManager.default.fileExists(atPath: againPath), "failed list write does not restore the file")
+            if case .failed = partial.lists {
+            } else {
+                expect(false, "second list write failure is reported")
+            }
+            expectEqual(repo.loadFileList(url: repo.wsURL("1")), [keepA], "first list keeps its other path")
+            expectEqual(try Data(contentsOf: secondURL), secondBefore, "failed list is not replaced, including not emptied")
+            expectEqual(repo.getNote(for: againPath), "留下", "notes stay until every list write succeeds")
+            print("  [PASS] trash_updates_every_list")
+        }
+    }
+}
+
+private struct RelocatingTrash: UserFileTrashing {
+    func fileExists(atPath path: String) -> Bool {
+        FileManager.default.fileExists(atPath: path)
+    }
+
+    func trashItem(at url: URL) throws {
+        let destination = url.deletingLastPathComponent().appendingPathComponent("trashed-" + url.lastPathComponent)
+        try FileManager.default.moveItem(at: url, to: destination)
     }
 }

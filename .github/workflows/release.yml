@@ -23,7 +23,7 @@ jobs:
         run: swift --version
 
       - name: Run core tests
-        run: swift run --build-system native WorkspaceManagerCoreTestRunner
+        run: bash scripts/run_tests.sh
 
       - name: Build universal .app and .dmg
         run: |

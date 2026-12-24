@@ -2,15 +2,35 @@ import AppKit
 import Foundation
 import WorkspaceManagerCore
 
+struct ChatModelChoice: Identifiable, Hashable {
+    var provider: AIProvider
+    var modelId: String
+    var displayName: String
+    var usageCount: Int
+    var isPinned: Bool
+
+    var id: String { "\(provider.rawValue)|\(modelId)" }
+
+    func label(showProvider: Bool) -> String {
+        showProvider ? "\(provider.displayName) · \(displayName)" : displayName
+    }
+}
+
 // Main-thread owned ObservableObject; all @Published mutations run on MainActor / DispatchQueue.main.async.
 final class AIController: ObservableObject, @unchecked Sendable {
     let store: AISessionStore
 
     @Published var config: AIConfig
     @Published var apiKey: String
+    @Published var grokAPIKey: String
     @Published var sessions: [AIChatSession] = []
     @Published var activeSessionId: UUID?
     @Published var availableModels: [AIModelOption] = []
+    @Published var grokModelIDs: [String] = []
+    @Published var grokSignedIn: Bool = false
+    @Published var grokAccountLabel: String = ""
+    @Published var grokLoginHint: String = ""
+    @Published var grokLoginBusy: Bool = false
 
     @Published var composerText: String = ""
     @Published var isStreaming: Bool = false
@@ -30,6 +50,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
     @Published var quickFollowUpSuggestions: [String] = []
     @Published var isGeneratingQuickFollowUps: Bool = false
 
+    private var grokOAuthSession: GrokOAuthSession?
+    private var appSecrets = AppSecrets()
+    private let secretBundle: KeychainGeminiSecretStore
+    private var grokLoginTask: Task<Void, Never>?
+    private var streamGeneration = 0
+    private var quickGeneration = 0
     private var streamTask: Task<Void, Never>?
     private var quickTask: Task<Void, Never>?
     private var followUpTask: Task<Void, Never>?
@@ -51,7 +77,22 @@ final class AIController: ObservableObject, @unchecked Sendable {
             store.saveConfig(cfg)
         }
         self.config = cfg
-        self.apiKey = KeychainHelper.loadAPIKey()
+        self.secretBundle = KeychainGeminiSecretStore(account: KeychainGeminiSecretStore.bundleAccount)
+        let secretDir = KeychainHelper.defaultStorageDirectory()
+        let loaded = SecretStore.loadLaunchSecrets(
+            bundle: secretBundle,
+            gemini: KeychainGeminiSecretStore(),
+            grokKey: KeychainGeminiSecretStore(account: KeychainGeminiSecretStore.grokAccount),
+            oauth: KeychainGeminiSecretStore(account: KeychainGeminiSecretStore.grokOAuthAccount)
+        )
+        self.appSecrets = loaded
+        self.apiKey = loaded.geminiAPIKey
+        self.grokAPIKey = loaded.grokAPIKey
+        self.grokOAuthSession = loaded.grokOAuth
+        self.grokSignedIn = loaded.grokOAuth != nil
+        self.grokAccountLabel = loaded.grokOAuth?.accountLabel ?? ""
+        _ = SecretStore.retireGeminiKeyFiles(storageDir: secretDir, keychain: secretBundle, alreadyRead: loaded.geminiAPIKey)
+        refreshGrokModelChoices()
         self.sessions = store.loadSessions()
         if let first = sessions.first(where: { !$0.isArchived }) ?? sessions.first {
             self.activeSessionId = first.id
@@ -59,8 +100,8 @@ final class AIController: ObservableObject, @unchecked Sendable {
         } else {
             let initial = AIChatSession(
                 title: "新对话",
-                modelId: config.defaultModelId,
-                thinkingLevel: config.thinkingLevel
+                modelId: config.provider == .grok ? config.grokModelId : config.defaultModelId,
+                thinkingLevel: config.provider == .grok ? config.grokThinkingLevel : config.thinkingLevel
             )
             self.sessions = [initial]
             self.activeSessionId = initial.id
@@ -71,6 +112,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
             Task { [weak self] in
                 guard let self = self else { return }
                 _ = try? await self.refreshRemoteModels()
+            }
+        }
+        if (self.grokSignedIn || !self.grokAPIKey.isEmpty) && self.config.cachedGrokModelIDs.isEmpty {
+            Task { [weak self] in
+                guard let self = self else { return }
+                _ = try? await self.refreshGrokModels()
             }
         }
     }
@@ -124,6 +171,25 @@ final class AIController: ObservableObject, @unchecked Sendable {
         }
     }
 
+    func refreshGrokModelChoices() {
+        var ids = config.cachedGrokModelIDs
+        if !ids.contains(config.grokModelId) {
+            ids.insert(config.grokModelId, at: 0)
+        }
+        grokModelIDs = ids
+    }
+
+    func applyFetchedGrokModels(_ ids: [String]) {
+        let clean = ids.filter { !$0.isEmpty }
+        guard !clean.isEmpty else { return }
+        config.cachedGrokModelIDs = clean
+        if !clean.contains(config.grokModelId) {
+            config.grokModelId = clean[0]
+        }
+        refreshGrokModelChoices()
+        store.saveConfig(config)
+    }
+
     private static func modelRecencyScore(_ id: String) -> Int {
         let lower = id.lowercased()
         var score = 0
@@ -155,14 +221,35 @@ final class AIController: ObservableObject, @unchecked Sendable {
         quickHotkey: String,
         quickHideOnBlur: Bool,
         autoFollowUpEnabled: Bool,
-        systemPrompt: String
+        systemPrompt: String,
+        provider: AIProvider,
+        grokModelId: String,
+        grokThinkingLevel: ThinkingLevel,
+        grokAPIKey: String
     ) {
         let trimmedKey = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedProxy = proxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedGrokKey = grokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let networkChanged = (trimmedKey != self.apiKey) || (trimmedBase != config.baseURL) || (trimmedProxy != config.proxyURL)
-        _ = KeychainHelper.saveAPIKey(trimmedKey)
-        self.apiKey = trimmedKey
+        var secretsChanged = false
+        if trimmedKey != self.apiKey {
+            appSecrets.geminiAPIKey = trimmedKey
+            self.apiKey = trimmedKey
+            secretsChanged = true
+        }
+        if trimmedGrokKey != self.grokAPIKey {
+            appSecrets.grokAPIKey = trimmedGrokKey
+            self.grokAPIKey = trimmedGrokKey
+            secretsChanged = true
+        }
+        if secretsChanged {
+            _ = SecretStore.saveAppSecrets(appSecrets, keychain: secretBundle)
+        }
+        config.provider = provider
+        let trimmedGrokModel = grokModelId.trimmingCharacters(in: .whitespacesAndNewlines)
+        config.grokModelId = trimmedGrokModel.isEmpty ? GrokTransport.defaultModelId : trimmedGrokModel
+        config.grokThinkingLevel = grokThinkingLevel
         config.baseURL = trimmedBase
         config.proxyURL = trimmedProxy
         config.timeoutSeconds = max(30, min(600, timeoutSeconds))
@@ -197,18 +284,41 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     func selectModel(_ modelId: String) {
-        config.defaultModelId = modelId
+        selectChatModel(provider: config.provider, modelId: modelId)
+    }
+
+    func selectChatModel(provider: AIProvider, modelId: String) {
+        config.provider = provider
+        if provider == .grok {
+            config.grokModelId = modelId
+        } else {
+            config.defaultModelId = modelId
+        }
         store.saveConfig(config)
         if let idx = activeSessionIndex {
+            sessions[idx].provider = provider
             sessions[idx].modelId = modelId
             store.saveSession(sessions[idx])
         }
     }
 
     func setThinkingLevel(_ level: ThinkingLevel) {
-        config.thinkingLevel = level
+        let provider = activeSession?.provider ?? config.provider
+        storeThinking(level, provider: provider, updateSession: true)
+    }
+
+    func setDefaultThinkingLevel(_ level: ThinkingLevel) {
+        storeThinking(level, provider: config.provider, updateSession: false)
+    }
+
+    private func storeThinking(_ level: ThinkingLevel, provider: AIProvider, updateSession: Bool) {
+        if provider == .grok {
+            config.grokThinkingLevel = level
+        } else {
+            config.thinkingLevel = level
+        }
         store.saveConfig(config)
-        if let idx = activeSessionIndex {
+        if updateSession, let idx = activeSessionIndex {
             sessions[idx].thinkingLevel = level
             store.saveSession(sessions[idx])
         }
@@ -248,6 +358,65 @@ final class AIController: ObservableObject, @unchecked Sendable {
         return remote.count
     }
 
+    var geminiReady: Bool {
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var grokReady: Bool {
+        grokSignedIn || !grokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var chatModelChoices: [ChatModelChoice] {
+        var choices: [ChatModelChoice] = []
+        if geminiReady {
+            choices.append(contentsOf: availableModels.map {
+                ChatModelChoice(provider: .gemini, modelId: $0.id, displayName: $0.displayName, usageCount: $0.usageCount, isPinned: $0.isPinned)
+            })
+        }
+        if grokReady {
+            choices.append(contentsOf: grokModelIDs.map {
+                ChatModelChoice(
+                    provider: .grok,
+                    modelId: $0,
+                    displayName: $0,
+                    usageCount: config.modelUsageCounts[$0] ?? 0,
+                    isPinned: config.pinnedModels.contains($0)
+                )
+            })
+        }
+        return choices
+    }
+
+    func refreshSignedInModelLists() async {
+        if geminiReady {
+            _ = try? await refreshRemoteModels()
+        }
+        if grokReady {
+            _ = try? await refreshGrokModels()
+        }
+    }
+
+    @discardableResult
+    func refreshGrokModels() async throws -> Int {
+        let route: GrokChatRoute
+        if grokSignedIn {
+            route = try await grokRoute()
+        } else {
+            let key = grokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { return 0 }
+            route = .apiKey(key)
+        }
+        let ids = try await GrokClient.fetchModels(
+            route: route,
+            proxyURL: config.proxyURL,
+            timeoutSeconds: config.timeoutSeconds
+        )
+        await MainActor.run {
+            self.applyFetchedGrokModels(ids)
+        }
+        return ids.count
+    }
+
     @discardableResult
     func createNewSession(withPaths paths: [String] = [], title: String? = nil) -> AIChatSession {
         if renamingSessionId != nil {
@@ -263,10 +432,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
             autoTitle = "新对话"
         }
 
+        let modelId = config.provider == .grok ? config.grokModelId : config.defaultModelId
         let session = AIChatSession(
             title: autoTitle,
-            modelId: config.defaultModelId,
-            thinkingLevel: config.thinkingLevel,
+            modelId: modelId,
+            provider: config.provider,
+            thinkingLevel: config.provider == .grok ? config.grokThinkingLevel : config.thinkingLevel,
             messages: [],
             pendingAttachments: atts
         )
@@ -475,6 +646,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         clearMainFollowUps(persistToActiveSession: true)
 
         let modelId = sessions[idx].modelId.isEmpty ? config.defaultModelId : sessions[idx].modelId
+        let chatProvider = sessions[idx].provider
         let thinking = sessions[idx].thinkingLevel
         recordModelUsage(modelId)
 
@@ -497,91 +669,81 @@ final class AIController: ObservableObject, @unchecked Sendable {
         let sessionId = sessions[idx].id
         let historyToSend = Array(sessions[idx].messages.dropLast())
         let startTime = Date()
+        streamGeneration += 1
+        let generation = streamGeneration
+        let assistantId = assistantMsg.id
         isStreaming = true
 
         streamTask = Task { [weak self] in
             guard let self = self else { return }
             do {
-                try await GeminiClient.streamGenerateContent(
-                    apiKey: self.apiKey,
-                    baseURL: self.config.baseURL,
-                    proxyURL: self.config.proxyURL,
-                    timeoutSeconds: self.config.timeoutSeconds,
+                try await self.openProviderStream(
+                    provider: chatProvider,
                     modelId: modelId,
-                    thinkingLevel: thinking,
-                    webSearchEnabled: self.config.webSearchEnabled,
-                    systemPrompt: self.config.systemPrompt,
-                    historyMessages: historyToSend
+                    thinking: thinking,
+                    history: historyToSend
                 ) { thoughtDelta, textDelta, totalTokens, sourcesChunk in
                     DispatchQueue.main.async {
-                        guard let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }),
-                              !self.sessions[sIdx].messages.isEmpty else { return }
-                        let mIdx = self.sessions[sIdx].messages.count - 1
-                        if !thoughtDelta.isEmpty {
-                            self.sessions[sIdx].messages[mIdx].thinking += thoughtDelta
-                        }
-                        if !textDelta.isEmpty {
-                            self.sessions[sIdx].messages[mIdx].content += textDelta
-                        }
+                        guard let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+                        guard StreamTranscript.applyDelta(
+                            messages: &self.sessions[sIdx].messages,
+                            assistantId: assistantId,
+                            generation: generation,
+                            currentGeneration: self.streamGeneration,
+                            thoughtDelta: thoughtDelta,
+                            textDelta: textDelta
+                        ), let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantId }) else { return }
                         if let tok = totalTokens {
                             self.sessions[sIdx].messages[mIdx].tokenCount = tok
                         }
-                        for src in sourcesChunk {
-                            if !self.sessions[sIdx].messages[mIdx].sources.contains(where: { $0.url == src.url }) {
-                                self.sessions[sIdx].messages[mIdx].sources.append(src)
-                            }
+                        for src in sourcesChunk where !self.sessions[sIdx].messages[mIdx].sources.contains(where: { $0.url == src.url }) {
+                            self.sessions[sIdx].messages[mIdx].sources.append(src)
                         }
                     }
                 }
                 await MainActor.run {
-                    if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }),
-                       !self.sessions[sIdx].messages.isEmpty {
-                        let mIdx = self.sessions[sIdx].messages.count - 1
-                        self.sessions[sIdx].messages[mIdx].durationMs = Int(Date().timeIntervalSince(startTime) * 1000)
-                        self.sessions[sIdx].updatedAt = Date().timeIntervalSince1970
-                        self.store.saveSession(self.sessions[sIdx])
-                        let replyText = self.sessions[sIdx].messages[mIdx].content
-                        self.isStreaming = false
-                        self.streamTask = nil
-                        if self.config.autoFollowUpEnabled && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            self.triggerMainFollowUps(sessionId: sessionId, modelId: modelId, userPrompt: promptText, assistantReply: replyText)
-                        }
+                    guard let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }),
+                          let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantId }) else { return }
+                    self.sessions[sIdx].messages[mIdx].durationMs = Int(Date().timeIntervalSince(startTime) * 1000)
+                    self.sessions[sIdx].updatedAt = Date().timeIntervalSince1970
+                    self.store.saveSession(self.sessions[sIdx])
+                    let replyText = self.sessions[sIdx].messages[mIdx].content
+                    guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.streamGeneration) else { return }
+                    self.isStreaming = false
+                    self.streamTask = nil
+                    if chatProvider == .gemini && self.config.autoFollowUpEnabled && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.triggerMainFollowUps(sessionId: sessionId, modelId: modelId, userPrompt: promptText, assistantReply: replyText)
                     }
                 }
             } catch is CancellationError {
                 await MainActor.run {
-                    self.isStreaming = false
-                    self.streamTask = nil
-                    if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) {
-                        if let last = self.sessions[sIdx].messages.last,
-                           last.role == .assistant && last.content.isEmpty && last.thinking.isEmpty {
-                            self.sessions[sIdx].messages.removeLast()
-                        }
+                    if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }),
+                       StreamTranscript.settle(messages: &self.sessions[sIdx].messages, assistantId: assistantId) {
                         self.store.saveSession(self.sessions[sIdx])
                     }
+                    guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.streamGeneration) else { return }
+                    self.isStreaming = false
+                    self.streamTask = nil
                 }
             } catch {
                 await MainActor.run {
+                    if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) {
+                        self.errorMessage = error.localizedDescription
+                        if StreamTranscript.settle(messages: &self.sessions[sIdx].messages, assistantId: assistantId) {
+                            self.store.saveSession(self.sessions[sIdx])
+                        }
+                    }
+                    guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.streamGeneration) else { return }
                     self.isStreaming = false
                     self.streamTask = nil
-                    self.errorMessage = error.localizedDescription
-                    if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }),
-                       let last = self.sessions[sIdx].messages.last,
-                       last.role == .assistant && last.content.isEmpty && last.thinking.isEmpty {
-                        self.sessions[sIdx].messages.removeLast()
-                    }
                 }
-            }
-            await MainActor.run {
-                self.isStreaming = false
-                self.streamTask = nil
             }
         }
     }
 
     func stopStreaming() {
+        streamGeneration += 1
         streamTask?.cancel()
-        streamTask = nil
         isStreaming = false
     }
 
@@ -613,8 +775,9 @@ final class AIController: ObservableObject, @unchecked Sendable {
         clearQuickFollowUps()
         quickStreaming = true
 
-        let modelId = config.defaultModelId
-        let thinking = config.thinkingLevel
+        let modelId = config.provider == .grok ? config.grokModelId : config.defaultModelId
+        let chatProvider = config.provider
+        let thinking = config.provider == .grok ? config.grokThinkingLevel : config.thinkingLevel
         recordModelUsage(modelId)
 
         let userMsg = AIMessage(role: .user, content: q, attachments: attachments)
@@ -622,52 +785,48 @@ final class AIController: ObservableObject, @unchecked Sendable {
         quickMessages.append(userMsg)
         quickMessages.append(assistantPlaceholder)
         let historyToSend = Array(quickMessages.dropLast())
+        quickGeneration += 1
+        let generation = quickGeneration
+        let assistantId = assistantPlaceholder.id
 
         quickTask = Task { [weak self] in
             guard let self = self else { return }
             do {
-                try await GeminiClient.streamGenerateContent(
-                    apiKey: self.apiKey,
-                    baseURL: self.config.baseURL,
-                    proxyURL: self.config.proxyURL,
-                    timeoutSeconds: self.config.timeoutSeconds,
+                try await self.openProviderStream(
+                    provider: chatProvider,
                     modelId: modelId,
-                    thinkingLevel: thinking,
-                    webSearchEnabled: self.config.webSearchEnabled,
-                    systemPrompt: self.config.systemPrompt,
-                    historyMessages: historyToSend
+                    thinking: thinking,
+                    history: historyToSend
                 ) { thoughtDelta, textDelta, _, sourcesChunk in
                     DispatchQueue.main.async {
-                        guard !self.quickMessages.isEmpty else { return }
-                        let idx = self.quickMessages.count - 1
-                        if !thoughtDelta.isEmpty { self.quickMessages[idx].thinking += thoughtDelta }
-                        if !textDelta.isEmpty { self.quickMessages[idx].content += textDelta }
-                        for src in sourcesChunk {
-                            if !self.quickMessages[idx].sources.contains(where: { $0.url == src.url }) {
-                                self.quickMessages[idx].sources.append(src)
-                            }
+                        guard StreamTranscript.applyDelta(
+                            messages: &self.quickMessages,
+                            assistantId: assistantId,
+                            generation: generation,
+                            currentGeneration: self.quickGeneration,
+                            thoughtDelta: thoughtDelta,
+                            textDelta: textDelta
+                        ), let idx = self.quickMessages.firstIndex(where: { $0.id == assistantId }) else { return }
+                        for src in sourcesChunk where !self.quickMessages[idx].sources.contains(where: { $0.url == src.url }) {
+                            self.quickMessages[idx].sources.append(src)
                         }
                     }
                 }
             } catch is CancellationError {
                 await MainActor.run {
-                    if let last = self.quickMessages.last,
-                       last.role == .assistant && last.content.isEmpty && last.thinking.isEmpty {
-                        self.quickMessages.removeLast()
-                    }
+                    _ = StreamTranscript.settle(messages: &self.quickMessages, assistantId: assistantId)
                 }
             } catch {
                 await MainActor.run {
                     self.quickError = error.localizedDescription
-                    if let last = self.quickMessages.last, last.role == .assistant && last.content.isEmpty && last.thinking.isEmpty {
-                        self.quickMessages.removeLast()
-                    }
+                    _ = StreamTranscript.settle(messages: &self.quickMessages, assistantId: assistantId)
                 }
             }
             await MainActor.run {
+                guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.quickGeneration) else { return }
                 self.quickStreaming = false
                 self.quickTask = nil
-                if self.quickError == nil,
+                if chatProvider == .gemini && self.quickError == nil,
                    self.config.autoFollowUpEnabled,
                    let last = self.quickMessages.last,
                    last.role == .assistant,
@@ -679,8 +838,8 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     func stopQuickChat() {
+        quickGeneration += 1
         quickTask?.cancel()
-        quickTask = nil
         quickStreaming = false
     }
 
@@ -739,6 +898,121 @@ final class AIController: ObservableObject, @unchecked Sendable {
         quickFollowUpTask = nil
         quickFollowUpSuggestions = []
         isGeneratingQuickFollowUps = false
+    }
+
+    func signInToGrok() {
+        grokLoginTask?.cancel()
+        grokLoginBusy = true
+        grokLoginHint = ""
+        let proxy = config.proxyURL
+        let timeout = config.timeoutSeconds
+        grokLoginTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let session = try await GrokOAuthClient.signIn(proxyURL: proxy, timeoutSeconds: timeout) { hint in
+                    self.grokLoginHint = hint
+                } onSignedIn: { session in
+                    self.grokOAuthSession = session
+                    self.grokSignedIn = true
+                    self.grokAccountLabel = session.accountLabel
+                    self.grokLoginBusy = false
+                    self.grokLoginHint = ""
+                }
+                await Task.yield()
+                await MainActor.run {
+                    guard self.grokSignedIn else { return }
+                    self.storeGrokSession(session)
+                }
+                _ = try? await self.refreshGrokModels()
+            } catch {
+                await MainActor.run {
+                    self.grokLoginBusy = false
+                    if !Task.isCancelled {
+                        self.grokLoginHint = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
+    func signOutOfGrok() {
+        grokLoginTask?.cancel()
+        grokLoginBusy = false
+        grokLoginHint = ""
+        storeGrokSession(nil)
+    }
+
+    private func storeGrokSession(_ session: GrokOAuthSession?) {
+        grokOAuthSession = session
+        grokSignedIn = session != nil
+        grokAccountLabel = session?.accountLabel ?? ""
+        appSecrets.grokOAuth = session
+        _ = SecretStore.saveAppSecrets(appSecrets, keychain: secretBundle)
+    }
+
+    private func grokRoute() async throws -> GrokChatRoute {
+        switch GrokOAuth.choose(session: grokOAuthSession, apiKey: grokAPIKey) {
+        case .subscription(let token):
+            return .subscription(token)
+        case .refresh(let session):
+            do {
+                let refreshed = try await GrokOAuthClient.refresh(
+                    session,
+                    proxyURL: config.proxyURL,
+                    timeoutSeconds: config.timeoutSeconds
+                )
+                await MainActor.run { self.storeGrokSession(refreshed) }
+                return .subscription(refreshed.accessToken)
+            } catch {
+                await MainActor.run {
+                    self.storeGrokSession(nil)
+                    self.grokLoginHint = "订阅登录已失效。"
+                }
+                let key = grokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                if key.isEmpty { throw error }
+                return .apiKey(key)
+            }
+        case .apiKey(let key):
+            return .apiKey(key)
+        case .missing:
+            throw GrokClientError.missingAPIKey
+        }
+    }
+
+    private func openProviderStream(
+        provider: AIProvider,
+        modelId: String,
+        thinking: ThinkingLevel,
+        history: [AIMessage],
+        onDelta: @escaping @MainActor (_ thinkingDelta: String, _ textDelta: String, _ totalTokens: Int?, _ sources: [AIGroundingSource]) -> Void
+    ) async throws {
+        switch provider {
+        case .gemini:
+            try await GeminiClient.streamGenerateContent(
+                apiKey: apiKey,
+                baseURL: config.baseURL,
+                proxyURL: config.proxyURL,
+                timeoutSeconds: config.timeoutSeconds,
+                modelId: modelId,
+                thinkingLevel: thinking,
+                webSearchEnabled: config.webSearchEnabled,
+                systemPrompt: config.systemPrompt,
+                historyMessages: history,
+                onDelta: onDelta
+            )
+        case .grok:
+            let route = try await grokRoute()
+            try await GrokClient.streamChat(
+                route: route,
+                proxyURL: config.proxyURL,
+                timeoutSeconds: config.timeoutSeconds,
+                modelId: modelId,
+                thinkingLevel: thinking,
+                systemPrompt: config.systemPrompt,
+                historyMessages: history,
+                onDelta: onDelta
+            )
+        }
     }
 
     private func triggerMainFollowUps(sessionId: UUID, modelId: String, userPrompt: String, assistantReply: String) {
@@ -814,8 +1088,9 @@ final class AIController: ObservableObject, @unchecked Sendable {
         let firstTitle = quickMessages.first(where: { $0.role == .user })?.content.prefix(20) ?? "快速对话"
         var session = AIChatSession(
             title: firstTitle.isEmpty ? "快速对话" : String(firstTitle),
-            modelId: config.defaultModelId,
-            thinkingLevel: config.thinkingLevel,
+            modelId: config.provider == .grok ? config.grokModelId : config.defaultModelId,
+            provider: config.provider,
+            thinkingLevel: config.provider == .grok ? config.grokThinkingLevel : config.thinkingLevel,
             messages: quickMessages,
             pendingAttachments: quickAttachments
         )

@@ -98,6 +98,9 @@ final class AppState: ObservableObject {
     private var undoStack: [UndoRemoveItem] = []
     private var wsEntriesCache: [String: [FileEntry]] = [:]
     private var configSaveWork: DispatchWorkItem?
+    private var workspaceLoadGeneration: [String: Int] = [:]
+    private var historyScanGeneration = 0
+    private var historyScanInFlight = false
     private var autoSaveTimer: Timer?
     private var historyTimer: Timer?
     private var themeTimer: Timer?
@@ -232,7 +235,8 @@ final class AppState: ObservableObject {
     func hideToBackground() {
         QuickLookCoordinator.shared.closeIfVisible()
         mainWindow?.orderOut(nil)
-        NSApp.hide(nil)
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.deactivate()
     }
 
     func toggleMainWindow() {
@@ -244,10 +248,21 @@ final class AppState: ObservableObject {
     }
 
     func quitApp() {
+        prepareForQuit()
+        NSApp.terminate(nil)
+    }
+
+    func prepareForQuit() {
         saveWindowGeometry()
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = nil
+        historyTimer?.invalidate()
+        historyTimer = nil
+        themeTimer?.invalidate()
+        themeTimer = nil
+        quickChatController?.close()
         hotkeyManager.unregister()
         quickChatHotkeyManager.unregister()
-        NSApp.terminate(nil)
     }
 
     func saveWindowGeometry() {
@@ -398,17 +413,28 @@ final class AppState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    private func invalidateBackgroundLoad(for name: String) {
+        guard !name.isEmpty else { return }
+        workspaceLoadGeneration[name] = (workspaceLoadGeneration[name] ?? 0) + 1
+    }
+
     private func refreshWorkspaceFilesInBackground(_ name: String) {
         let url = repo.wsURL(name)
         let notesSnapshot = repo.fileNotes
+        invalidateBackgroundLoad(for: name)
+        let generation = workspaceLoadGeneration[name] ?? 0
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            let paths = self.repo.loadFileList(url: url)
-            let entries = paths.map { p -> FileEntry in
-                let k = WorkspaceRepository.noteKey(p)
-                return FileEntry.fromPath(p, note: k.isEmpty ? "" : (notesSnapshot[k] ?? ""))
-            }
+            let load = self.repo.inspectFileList(url: url)
             DispatchQueue.main.async {
+                let current = self.workspaceLoadGeneration[name] ?? 0
+                guard case .apply(let paths) = WorkspaceLoad.decision(load: load, loadToken: generation, currentToken: current) else {
+                    return
+                }
+                let entries = paths.map { p -> FileEntry in
+                    let k = WorkspaceRepository.noteKey(p)
+                    return FileEntry.fromPath(p, note: k.isEmpty ? "" : (notesSnapshot[k] ?? ""))
+                }
                 self.wsEntriesCache[name] = entries
                 if self.selectedWorkspaceName == name && self.wsEntries != entries {
                     self.wsEntries = entries
@@ -426,7 +452,24 @@ final class AppState: ObservableObject {
             return
         }
         let target = selectedWorkspaceName
-        let paths = repo.loadFileList(url: repo.wsURL(target))
+        invalidateBackgroundLoad(for: target)
+        let generation = workspaceLoadGeneration[target] ?? 0
+        let load = repo.inspectFileList(url: repo.wsURL(target))
+        guard case .apply(let paths) = WorkspaceLoad.decision(
+            load: load,
+            loadToken: generation,
+            currentToken: workspaceLoadGeneration[target] ?? 0
+        ) else {
+            statusMessage = "无法读取工作区 [\(target)]"
+            if let cached = wsEntriesCache[target] {
+                wsEntries = cached
+                applyWsFilter()
+            } else {
+                wsEntries = []
+                filteredWsEntries = []
+            }
+            return
+        }
         let entries = paths.map { FileEntry.fromPath($0, note: repo.getNote(for: $0)) }
         wsEntriesCache[target] = entries
         wsEntries = entries
@@ -504,25 +547,19 @@ final class AppState: ObservableObject {
     }
 
     func applyWsFilter() {
-        let kw = wsFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var list: [FileEntry]
-        if kw.lowercased().hasPrefix("all:") {
-            isGlobalWsSearchActive = true
-            globalWsFallbackCount = 0
-            let subKw = String(kw.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
-            list = buildAllWorkspacesEntries(query: subKw)
-        } else {
-            isGlobalWsSearchActive = false
-            list = wsEntries
-            if !kw.isEmpty {
-                list = list.filter { $0.matches(query: kw) }
+        let result = WorkspaceFilter.apply(
+            query: wsFilterText,
+            currentEntries: wsEntries,
+            otherWorkspaceMatches: { query in
+                self.buildAllWorkspacesEntries(query: query, excludeWorkspace: self.selectedWorkspaceName)
+            },
+            allWorkspaceMatches: { query in
+                self.buildAllWorkspacesEntries(query: query)
             }
-            if !kw.isEmpty && list.isEmpty {
-                globalWsFallbackCount = buildAllWorkspacesEntries(query: kw, excludeWorkspace: selectedWorkspaceName).count
-            } else {
-                globalWsFallbackCount = 0
-            }
-        }
+        )
+        isGlobalWsSearchActive = result.isGlobalSearch
+        globalWsFallbackCount = result.fallbackCount
+        var list = result.entries
         if sortPreviewActive, let col = sortColumn {
             list.sort { a, b in
                 let cmp: Bool
@@ -575,93 +612,74 @@ final class AppState: ObservableObject {
     }
 
     func createWorkspace(name: String) {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        let url = repo.wsURL(clean)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            repo.saveFileList(url: url, paths: [])
-            repo.prependWorkspaceOrder(clean)
+        let result = WorkspaceCommands.create(repo: repo, name: name)
+        if result.refreshList {
+            refreshWorkspaceList()
         }
-        refreshWorkspaceList()
-        selectWorkspace(clean)
-        statusMessage = "已创建工作区 [\(clean)]"
+        if let selected = result.selectName {
+            selectWorkspace(selected)
+        }
+        if let message = result.statusMessage {
+            statusMessage = message
+        }
     }
 
     func renameWorkspace(oldName: String, newName: String) {
-        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean != oldName else { return }
-        let oldURL = repo.wsURL(oldName)
-        let newURL = repo.wsURL(clean)
-        guard !FileManager.default.fileExists(atPath: newURL.path) else {
-            statusMessage = "工作区 [\(clean)] 已存在"
-            return
+        let result = WorkspaceCommands.rename(
+            repo: repo,
+            oldName: oldName,
+            newName: newName,
+            selectedName: selectedWorkspaceName
+        )
+        if result.refreshList {
+            refreshWorkspaceList()
         }
-        try? FileManager.default.moveItem(at: oldURL, to: newURL)
-        repo.renamePinned(oldName: oldName, newName: clean)
-        repo.renameWorkspaceOrder(oldName: oldName, newName: clean)
-        refreshWorkspaceList()
-        if selectedWorkspaceName == oldName {
-            selectWorkspace(clean)
+        if let selected = result.selectName {
+            selectWorkspace(selected)
         }
-        statusMessage = "已重命名工作区为 [\(clean)]"
+        if let message = result.statusMessage {
+            statusMessage = message
+        }
     }
 
     func renameDiskFile(oldPath: String, newFileName: String) {
         let cleanName = newFileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let oldName = (oldPath as NSString).lastPathComponent
-        guard !cleanName.isEmpty, cleanName != oldName else { return }
-        if cleanName.contains("/") || cleanName.contains("\\") {
+        switch UserFileGateway.renameDiskFile(repo: repo, oldPath: oldPath, newFileName: cleanName) {
+        case .unchanged:
+            return
+        case .invalidName:
             let alert = NSAlert()
             alert.messageText = "文件名无效"
             alert.informativeText = "文件名不能包含斜杠（/ 或 \\）。"
             alert.alertStyle = .warning
             alert.runModal()
-            return
-        }
-        guard FileManager.default.fileExists(atPath: oldPath) else {
+        case .missingSource:
             let alert = NSAlert()
             alert.messageText = "原文件不存在"
             alert.informativeText = "磁盘上的原文件已不存在或已被移动，无法重命名。"
             alert.alertStyle = .warning
             alert.runModal()
-            return
-        }
-        let parentDir = (oldPath as NSString).deletingLastPathComponent
-        let newPath = (parentDir as NSString).appendingPathComponent(cleanName)
-        guard !FileManager.default.fileExists(atPath: newPath) else {
+        case .destinationExists:
             let alert = NSAlert()
             alert.messageText = "重命名失败"
             alert.informativeText = "同目录下已存在同名文件「\(cleanName)」。"
             alert.alertStyle = .warning
             alert.runModal()
-            return
-        }
-        do {
-            try FileManager.default.moveItem(atPath: oldPath, toPath: newPath)
-        } catch {
+        case .failed(let message):
             let alert = NSAlert()
             alert.messageText = "重命名失败"
-            alert.informativeText = error.localizedDescription
+            alert.informativeText = message
             alert.alertStyle = .warning
             alert.runModal()
-            return
-        }
-
-        repo.renameNote(oldPath: oldPath, newPath: newPath)
-
-        for ws in repo.listWorkspaces() {
-            let url = repo.wsURL(ws.name)
-            let paths = repo.loadFileList(url: url)
-            if paths.contains(oldPath) {
-                let updated = paths.map { $0 == oldPath ? newPath : $0 }
-                repo.saveFileList(url: url, paths: updated)
-                wsEntriesCache.removeValue(forKey: ws.name)
+        case .renamed(let newPath):
+            for workspace in repo.listWorkspaces() {
+                wsEntriesCache.removeValue(forKey: workspace.name)
             }
+            refreshWorkspaceList()
+            loadCurrentWorkspaceFiles()
+            selectedWsPaths = [newPath]
+            statusMessage = "已重命名磁盘文件为 [\(cleanName)]"
         }
-        refreshWorkspaceList()
-        loadCurrentWorkspaceFiles()
-        selectedWsPaths = [newPath]
-        statusMessage = "已重命名磁盘文件为 [\(cleanName)]"
     }
 
     func deleteWorkspace(_ name: String) {
@@ -780,18 +798,17 @@ final class AppState: ObservableObject {
         guard !selectedWorkspaceName.isEmpty, !selectedWsPaths.isEmpty else { return }
         let firstIdx = filteredWsEntries.firstIndex(where: { selectedWsPaths.contains($0.path) }) ?? 0
         let prevOrder = wsEntries.map { $0.path }
-        let removedSet = selectedWsPaths
-        let removed = prevOrder.filter { removedSet.contains($0) }
-        guard !removed.isEmpty else { return }
-        undoStack.append(UndoRemoveItem(workspace: selectedWorkspaceName, removedPaths: removed, previousOrder: prevOrder))
+        let edit = WorkspaceListEdits.removal(order: prevOrder, selected: selectedWsPaths)
+        guard !edit.removed.isEmpty else { return }
+        invalidateBackgroundLoad(for: selectedWorkspaceName)
+        undoStack.append(UndoRemoveItem(workspace: selectedWorkspaceName, removedPaths: edit.removed, previousOrder: prevOrder))
 
-        let remainingPaths = prevOrder.filter { !removedSet.contains($0) }
-        repo.saveFileList(url: repo.wsURL(selectedWorkspaceName), paths: remainingPaths)
+        repo.saveFileList(url: repo.wsURL(selectedWorkspaceName), paths: edit.remaining)
 
-        let nextEntries = wsEntries.filter { !removedSet.contains($0.path) }
+        let nextEntries = wsEntries.filter { !selectedWsPaths.contains($0.path) }
         wsEntriesCache[selectedWorkspaceName] = nextEntries
 
-        let nextFiltered = filteredWsEntries.filter { !removedSet.contains($0.path) }
+        let nextFiltered = filteredWsEntries.filter { !selectedWsPaths.contains($0.path) }
         if !nextFiltered.isEmpty {
             let nextIdx = min(firstIdx, nextFiltered.count - 1)
             selectedWsPaths = [nextFiltered[nextIdx].path]
@@ -802,7 +819,7 @@ final class AppState: ObservableObject {
         wsEntries = nextEntries
         applyWsFilter()
         refreshWorkspaceList()
-        statusMessage = "已移除 \(removed.count) 项（⌘Z 可撤销）"
+        statusMessage = "已移除 \(edit.removed.count) 项（⌘Z 可撤销）"
     }
 
     func undoLastRemove() {
@@ -932,7 +949,8 @@ final class AppState: ObservableObject {
             return 0
         }
 
-        if !skipBatchConfirm && valid.count > 8 {
+        switch BatchOpen.confirmation(validCount: valid.count, skipBatchConfirm: skipBatchConfirm) {
+        case .needsConfirmation:
             let alert = NSAlert()
             alert.messageText = "高风险操作确认"
             var msg = "即将同时打开 \(valid.count) 个文件，可能导致系统短暂卡顿或打开大量窗口。\n确定继续吗？"
@@ -944,6 +962,8 @@ final class AppState: ObservableObject {
             alert.addButton(withTitle: "继续打开")
             alert.addButton(withTitle: "取消")
             guard alert.runModal() == .alertFirstButtonReturn else { return 0 }
+        case .proceed, .alreadyConfirmed:
+            break
         }
 
         var opened = 0
@@ -981,26 +1001,37 @@ final class AppState: ObservableObject {
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
-        var trashed: [String] = []
-        for p in valid {
-            do {
-                try fm.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)
-                trashed.append(p)
-            } catch {
-                AppLogger.shared.error("Trash failed for \(p): \(error.localizedDescription)")
+        let outcome = UserFileGateway.trashEverywhere(repo: repo, paths: valid)
+        for failure in outcome.failures {
+            AppLogger.shared.error("Trash failed for \(failure.path): \(failure.message)")
+        }
+        if !outcome.failures.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "部分文件未能移到废纸篓"
+            alert.informativeText = outcome.failures
+                .map { "\(($0.path as NSString).lastPathComponent)：\($0.message)" }
+                .joined(separator: "\n")
+            alert.alertStyle = .warning
+            alert.runModal()
+        }
+        if case .failed(let message) = outcome.lists {
+            let alert = NSAlert()
+            alert.messageText = "废纸篓后的列表更新未完成"
+            alert.informativeText = message
+            alert.alertStyle = .warning
+            alert.runModal()
+        }
+        if !outcome.trashed.isEmpty {
+            wsEntriesCache.removeAll()
+            if activeTab == .workspaces && !selectedWorkspaceName.isEmpty {
+                loadCurrentWorkspaceFiles()
             }
-        }
-        if !trashed.isEmpty && activeTab == .workspaces && !selectedWorkspaceName.isEmpty {
-            let set = Set(trashed)
-            let remaining = wsEntries.map { $0.path }.filter { !set.contains($0) }
-            repo.saveFileList(url: repo.wsURL(selectedWorkspaceName), paths: remaining)
-            loadCurrentWorkspaceFiles()
             refreshWorkspaceList()
+            if activeTab == .history {
+                refreshHistoryTab(silent: true)
+            }
+            statusMessage = "已移到废纸篓 \(outcome.trashed.count) 项"
         }
-        if activeTab == .history {
-            refreshHistoryTab(silent: true)
-        }
-        statusMessage = "已移到废纸篓 \(trashed.count) 项"
     }
 
     func copyPathsToPasteboard(_ paths: [String]) {
@@ -1130,11 +1161,16 @@ final class AppState: ObservableObject {
     // MARK: - Recent History
 
     func refreshHistoryTab(silent: Bool = false) {
+        historyScanGeneration += 1
+        let generation = historyScanGeneration
+        historyScanInFlight = true
         let maxScan = max(10, repo.config.maxScanFiles)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let paths = RecentHistoryService.scanRecentFiles(maxScan: maxScan)
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard HistoryScanGeneration.shouldPublish(scan: generation, current: self.historyScanGeneration) else { return }
+                self.historyScanInFlight = false
                 self.historyEntries = paths.map { FileEntry.fromPath($0, note: self.repo.getNote(for: $0)) }
                 self.filterHistory()
                 if !silent {
@@ -1171,6 +1207,7 @@ final class AppState: ObservableObject {
             repo.saveFileList(url: repo.autosaveFile, paths: historyEntries.map { $0.path })
             return
         }
+        if historyScanInFlight { return }
         let paths = RecentHistoryService.scanRecentFiles(maxScan: max(10, repo.config.maxScanFiles))
         if !paths.isEmpty {
             repo.saveFileList(url: repo.autosaveFile, paths: paths)

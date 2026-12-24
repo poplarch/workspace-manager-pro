@@ -3,8 +3,12 @@ import Foundation
 import Security
 
 public enum KeychainHelper {
-    private static let legacyService = "com.yangfan.workspacemanager.pro"
-    private static let legacyAccount = "gemini_api_key"
+    private static let legacyService = KeychainGeminiSecretStore.service
+    private static let legacyAccount = KeychainGeminiSecretStore.account
+
+    public static func defaultStorageDirectory() -> URL {
+        defaultStorageDir
+    }
 
     private static var defaultStorageDir: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

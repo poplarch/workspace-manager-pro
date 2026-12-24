@@ -106,6 +106,16 @@ public func resolveEffectiveTheme(
     return systemIsDark() ? "dark" : "light"
 }
 
+public struct WorkspaceDataManifest: Codable, Equatable {
+    public var schemaVersion: Int
+    public var appVersion: String
+
+    public init(schemaVersion: Int, appVersion: String) {
+        self.schemaVersion = schemaVersion
+        self.appVersion = appVersion
+    }
+}
+
 public final class WorkspaceRepository {
     public let baseDir: URL
     public let sessionDir: URL
@@ -125,10 +135,22 @@ public final class WorkspaceRepository {
         self.autosaveFile = sessionDir.appendingPathComponent("AutoSave.txt")
         self.iniFile = baseDir.appendingPathComponent("workspace_manager_config.ini")
         self.notesFile = baseDir.appendingPathComponent("file_notes.json")
+        ensureDataManifest()
 
         loadConfig()
         loadFileNotes()
         AppLogger.shared.configure(dataDir: baseDir, levelName: config.logLevel)
+    }
+
+    /// Adds `manifest.json` beside Sessions. Never rewrites an existing manifest or any workspace file.
+    private func ensureDataManifest() {
+        let url = baseDir.appendingPathComponent("manifest.json")
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        let manifest = WorkspaceDataManifest(schemaVersion: 1, appVersion: APP_VERSION)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(manifest) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     // MARK: - File Notes
@@ -155,9 +177,15 @@ public final class WorkspaceRepository {
         fileNotes = out
     }
 
-    public func saveFileNotes() {
-        if let data = try? JSONSerialization.data(withJSONObject: fileNotes, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: notesFile)
+    public func saveFileNotes() -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: fileNotes, options: [.prettyPrinted, .sortedKeys]) else {
+            return false
+        }
+        do {
+            try data.write(to: notesFile)
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -182,7 +210,7 @@ public final class WorkspaceRepository {
             }
         }
         if changed {
-            saveFileNotes()
+            _ = saveFileNotes()
         }
     }
 
@@ -191,7 +219,7 @@ public final class WorkspaceRepository {
         let newKey = Self.noteKey(newPath)
         if !oldKey.isEmpty, !newKey.isEmpty, let val = fileNotes.removeValue(forKey: oldKey) {
             fileNotes[newKey] = val
-            saveFileNotes()
+            _ = saveFileNotes()
         }
     }
 
@@ -358,6 +386,60 @@ public final class WorkspaceRepository {
         sessionDir.appendingPathComponent("\(name).txt")
     }
 
+    /// Accepts a workspace display name that cannot escape `sessionDir`.
+    public static func acceptedWorkspaceName(_ raw: String) -> String? {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean != ".", clean != ".." else { return nil }
+        if clean.contains("/") || clean.contains("\\") || clean.contains("\0") { return nil }
+        return clean
+    }
+
+    /// File URL for a new or renamed workspace list, or nil when the name is unsafe.
+    public func workspaceFileURL(named raw: String) -> URL? {
+        guard let name = Self.acceptedWorkspaceName(raw) else { return nil }
+        let url = sessionDir.appendingPathComponent("\(name).txt", isDirectory: false)
+        let root = sessionDir.standardizedFileURL.resolvingSymlinksInPath().path
+        let dest = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        guard dest.hasPrefix(prefix), (dest as NSString).lastPathComponent == "\(name).txt" else { return nil }
+        return url
+    }
+
+    /// Creates an empty workspace list. An existing valid name is left untouched and still returns true.
+    @discardableResult
+    public func createWorkspaceList(named raw: String) -> Bool {
+        guard let name = Self.acceptedWorkspaceName(raw), let url = workspaceFileURL(named: name) else {
+            return false
+        }
+        if !FileManager.default.fileExists(atPath: url.path) {
+            saveFileList(url: url, paths: [])
+            prependWorkspaceOrder(name)
+        }
+        return true
+    }
+
+    /// Renames the workspace list file. Pin and order change only after the move succeeds.
+    public func renameWorkspaceList(from oldRaw: String, to newRaw: String) -> WorkspaceListRename {
+        guard let oldName = Self.acceptedWorkspaceName(oldRaw),
+              let newName = Self.acceptedWorkspaceName(newRaw),
+              oldName != newName,
+              let oldURL = workspaceFileURL(named: oldName),
+              let newURL = workspaceFileURL(named: newName) else {
+            return .invalidName
+        }
+        if FileManager.default.fileExists(atPath: newURL.path) {
+            return .alreadyExists
+        }
+        do {
+            try FileManager.default.moveItem(at: oldURL, to: newURL)
+        } catch {
+            return .failed
+        }
+        renamePinned(oldName: oldName, newName: newName)
+        renameWorkspaceOrder(oldName: oldName, newName: newName)
+        return .renamed
+    }
+
     public func listWorkspaces() -> [WorkspaceSummary] {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(atPath: sessionDir.path) else { return [] }
@@ -448,9 +530,15 @@ public final class WorkspaceRepository {
         return result
     }
 
-    public func saveFileList(url: URL, paths: [String]) {
+    @discardableResult
+    public func saveFileList(url: URL, paths: [String]) -> Bool {
         let content = paths.isEmpty ? "" : (paths.joined(separator: "\n") + "\n")
-        try? content.write(to: url, atomically: true, encoding: .utf8)
+        do {
+            try content.write(to: url, atomically: true, encoding: .utf8)
+            return true
+        } catch {
+            return false
+        }
     }
 
     public func buildOrderedRestoreList(paths: [String]) -> (ordered: [String], counts: [String: Int]) {

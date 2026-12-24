@@ -176,6 +176,7 @@ public enum HotkeyHelper {
 }
 
 public final class GlobalHotkeyManager {
+    private static let tableLock = NSLock()
     private static var nextHotkeyId: UInt32 = 1
     private static var activeManagers: [WeakManagerBox] = []
     private static var isSuspended: Bool = false
@@ -186,20 +187,29 @@ public final class GlobalHotkeyManager {
     }
 
     public static func suspendAll() {
-        isSuspended = true
-        activeManagers.removeAll { $0.value == nil }
-        for box in activeManagers {
-            box.value?.unregisterHardwareHotkeyOnly()
+        let managers: [GlobalHotkeyManager] = tableLock.withLock {
+            isSuspended = true
+            activeManagers.removeAll { $0.value == nil }
+            return activeManagers.compactMap(\.value)
+        }
+        for manager in managers {
+            manager.unregisterHardwareHotkeyOnly()
         }
     }
 
     public static func resumeAll() {
-        isSuspended = false
-        activeManagers.removeAll { $0.value == nil }
-        for box in activeManagers {
-            if let mgr = box.value, !mgr.registeredHotkeyString.isEmpty, let cb = mgr.onTrigger {
-                _ = mgr.register(hotkey: mgr.registeredHotkeyString, onTrigger: cb)
+        let pending: [(GlobalHotkeyManager, String, () -> Void)] = tableLock.withLock {
+            isSuspended = false
+            activeManagers.removeAll { $0.value == nil }
+            return activeManagers.compactMap { box in
+                guard let manager = box.value,
+                      !manager.registeredHotkeyString.isEmpty,
+                      let callback = manager.onTrigger else { return nil }
+                return (manager, manager.registeredHotkeyString, callback)
             }
+        }
+        for (manager, hotkey, callback) in pending {
+            _ = manager.register(hotkey: hotkey, onTrigger: callback)
         }
     }
 
@@ -210,14 +220,21 @@ public final class GlobalHotkeyManager {
     private let assignedHotKeyID: UInt32
 
     public init() {
-        self.assignedHotKeyID = Self.nextHotkeyId
-        Self.nextHotkeyId += 1
-        Self.activeManagers.append(WeakManagerBox(self))
+        self.assignedHotKeyID = Self.tableLock.withLock {
+            let id = Self.nextHotkeyId
+            Self.nextHotkeyId += 1
+            return id
+        }
+        Self.tableLock.withLock {
+            Self.activeManagers.append(WeakManagerBox(self))
+        }
     }
 
     deinit {
         unregister()
-        Self.activeManagers.removeAll { $0.value == nil || $0.value === self }
+        Self.tableLock.withLock {
+            Self.activeManagers.removeAll { $0.value == nil || $0.value === self }
+        }
     }
 
     public func register(hotkey: String, onTrigger: @escaping () -> Void) -> Bool {
@@ -225,7 +242,8 @@ public final class GlobalHotkeyManager {
         self.onTrigger = onTrigger
         self.registeredHotkeyString = hotkey
 
-        if Self.isSuspended {
+        let suspended = Self.tableLock.withLock { Self.isSuspended }
+        if suspended {
             return HotkeyHelper.parseCarbonHotkey(hotkey) != nil
         }
 

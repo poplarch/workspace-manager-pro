@@ -13,6 +13,13 @@ enum AppKitSmokeTests {
             expect(FileManager.default.fileExists(atPath: mermaidPath), "Resources/mermaid.min.js exists")
             expect(FileManager.default.fileExists(atPath: katexJsPath), "Resources/katex/katex.min.js exists")
             expect(FileManager.default.fileExists(atPath: katexCssPath), "Resources/katex/katex.min.css exists")
+            let coreDir = (cwd as NSString).appendingPathComponent("Sources/WorkspaceManagerCore")
+            let sources = try FileManager.default.contentsOfDirectory(atPath: coreDir)
+            for name in sources where name.hasSuffix(".swift") {
+                let text = try String(contentsOfFile: (coreDir as NSString).appendingPathComponent(name), encoding: .utf8)
+                expect(!text.contains("import SwiftUI"), "\(name) does not import SwiftUI")
+                expect(!text.contains("static let dateFormatter"), "\(name) does not share a DateFormatter")
+            }
         }
 
         // 2. NSTextView undo coalescing & programmatic clear smoke test

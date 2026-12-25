@@ -244,6 +244,7 @@ enum AIStoreAndModelsTests {
             expectEqual(oldConfig.grokThinkingLevel, .medium, "missing Grok thinking stays at its own default")
             expectEqual(oldConfig.thinkingLevel, .medium, "Gemini thinking is unchanged")
             expect(!json.contains("google_search"), "Gemini search tools are not sent to Grok")
+            expect(!json.contains("web_search"), "Grok chat completions stay offline unless search is enabled")
             expect(!json.contains(token), "the API key is not in the request body")
             expect(!GrokTransport.chatCompletionsURL.absoluteString.contains(token), "the API key is not in the URL")
             expectEqual(GrokTransport.authorizationValue(token), "Bearer \(token)", "the key is sent as a bearer token")
@@ -327,6 +328,32 @@ enum AIStoreAndModelsTests {
         let responsesJSON = String(decoding: responses, as: UTF8.self)
         expect(responsesJSON.contains("\"input\""), "subscription chat uses the responses input")
         expect(responsesJSON.contains("grok-4.7"), "the selected model is sent")
+        expect(!responsesJSON.contains("web_search"), "Grok search stays off until the capsule is enabled")
+        expect(!responsesJSON.contains("google_search"), "Grok does not use Gemini's search tool")
+        let searching = try GrokTransport.responsesBody(model: "grok-4.7", systemPrompt: "系统", history: [AIMessage(role: .user, content: "你好")], webSearch: true)
+        let searchingJSON = String(decoding: searching, as: UTF8.self)
+        expect(searchingJSON.contains("\"type\":\"web_search\""), "enabled Grok search uses the web_search tool")
+        expect(!searchingJSON.contains("google_search"), "enabled Grok search still does not use Gemini's tool")
+        let imageURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("grok-shot-\(UUID().uuidString).png")
+        let pdfURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("grok-note-\(UUID().uuidString).pdf")
+        try Data("png".utf8).write(to: imageURL)
+        try Data("%PDF".utf8).write(to: pdfURL)
+        defer {
+            try? FileManager.default.removeItem(at: imageURL)
+            try? FileManager.default.removeItem(at: pdfURL)
+        }
+        let imageHistory = [AIMessage(role: .user, content: "看图", attachments: [AIAttachment(path: imageURL.path)])]
+        let imageBody = try GrokTransport.responsesBody(model: "grok-4.7", systemPrompt: "", history: imageHistory)
+        let imageJSON = String(decoding: imageBody, as: UTF8.self)
+        expect(imageJSON.contains("input_image"), "Grok receives the image itself")
+        expect(imageJSON.contains("data:image/png;base64,") || imageJSON.contains("data:image\\/png;base64,"), "the image is a data URL")
+        expect(!imageJSON.contains("base64-chars"), "the image is not replaced by a size placeholder")
+        let pdfHistory = [AIMessage(role: .user, content: "看文件", attachments: [AIAttachment(path: pdfURL.path)])]
+        let pdfJSON = String(decoding: try GrokTransport.responsesBody(model: "grok-4.7", systemPrompt: "", history: pdfHistory), as: UTF8.self)
+        expect(pdfJSON.contains("input_file"), "Grok receives the PDF itself")
+        expect(pdfJSON.contains("data:application/pdf;base64,") || pdfJSON.contains("data:application\\/pdf;base64,"), "the PDF is a data URL")
+        let cited = GrokTransport.outputText(from: Data(#"{"output_text":"[\"下一步\"]"}"#.utf8))
+        expectEqual(GeminiResponseParser.parseFollowUpJSONArray(from: cited), ["下一步"], "a Grok follow-up answer parses as questions")
         expect(!responsesJSON.contains("new-access"), "the access token is not placed in the body")
         expect(GrokTransport.subscriptionResponsesURL.host == "cli-chat-proxy.grok.com", "subscription chat does not use the metered API host")
         expect(GrokTransport.subscriptionHeaders(accessToken: "new-access")["Authorization"] == "Bearer new-access", "the subscription token is a bearer token")
@@ -335,9 +362,15 @@ enum AIStoreAndModelsTests {
         expect(outdated.contains("outdated"), "a string error body is shown")
 
         var decoder = GrokEventDecoder()
+        let completed = "data: {\"type\":\"response.completed\",\"response\":{\"citations\":[\"https://a.example/doc\"],\"usage\":{\"input_tokens\":20,\"output_tokens\":22}}}"
+        expectEqual(decoder.feed(completed), .ignore, "a citation event is not answer text")
+        expectEqual(decoder.pendingSources.map(\.url), ["https://a.example/doc"], "Grok citations become sources")
+        expectEqual(decoder.pendingTokens, 42, "Grok usage is the token total")
         expectEqual(decoder.feed("event: response.output_text.delta"), .ignore, "the event name is remembered")
         expectEqual(decoder.feed("data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}"), .delta("你好"), "a responses delta is text")
-        expectEqual(decoder.feed("data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"思考\"}"), .ignore, "reasoning text is not shown as the answer")
+        expectEqual(decoder.feed("data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"思考\"}"), .reasoning("思考"), "a reasoning summary is kept out of the answer")
+        expectEqual(decoder.feed("data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"原始\"}"), .ignore, "raw reasoning is not shown")
+        expectEqual(GrokTransport.parseLine("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"摘要\"}}]}"), .reasoning("摘要"), "chat reasoning stays separate from the answer")
         expectEqual(decoder.feed("data: [DONE]"), .done, "responses streams still end on DONE")
         let label = GrokOAuth.accountLabel(fromUserInfo: Data("{\"email\":\"a@x.ai\"}".utf8))
         expectEqual(label, "a@x.ai", "the signed-in email is the account label")
@@ -364,6 +397,19 @@ enum AIStoreAndModelsTests {
     }
 
     private static func streamTranscript() {
+        let earlier = [
+            AIMessage(role: .user, content: "第一问"),
+            AIMessage(role: .assistant, content: "第一答"),
+            AIMessage(role: .user, content: "继续")
+        ]
+        let handed = ConversationHandoff.outboundMessages(messages: earlier, summary: "已决定用方案 A", coveredCount: 2)
+        expectEqual(handed.count, 2, "a summary replaces the covered turns and keeps the rest")
+        expect(handed[0].content.contains("方案 A"), "the summary is what the next model receives")
+        expectEqual(handed[1].content, "继续", "turns after the handoff stay intact")
+        expectEqual(ConversationHandoff.outboundMessages(messages: earlier, summary: " ", coveredCount: 2).count, 3, "a blank summary sends the original turns")
+        let oldSession = try? JSONDecoder().decode(AIChatSession.self, from: Data(#"{"id":"00000000-0000-0000-0000-000000000001","title":"旧"}"#.utf8))
+        expectEqual(oldSession?.handoffSummary ?? "missing", "", "an old session has no handoff summary")
+
         let oldAssistant = UUID()
         let newAssistant = UUID()
         var messages = [

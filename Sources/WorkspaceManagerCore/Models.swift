@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.1.2"
+public let APP_VERSION = "1.2.0"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,17 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.0",
+        date: "2026-12-25",
+        items: [
+            "AI 助手同时支持 Gemini 与 Grok。可登录 xAI 账号或填写 API Key，在对话栏切换供应商、模型和思考深度；Grok 显示思考摘要，联网搜索和图片、PDF 附件会随当前供应商发送。",
+            "已有对话跨供应商切换时，可选择附上摘要再交接，或直接切换。同一供应商切换不会摘要。",
+            "回答和参考来源中的网页在主窗口右侧打开，默认手机版，可切到桌面版，也可在系统浏览器打开。打开预览时对话区让出宽度，Esc 先关闭预览。",
+            "右键「移到废纸篓」会从所有工作区列表移除该文件；⌘Z 从废纸篓移回并恢复列表与备注。取消确认不会删除文件。⌫ 仍只移除列表记录。",
+            "切换历史会话只刷新一次界面，未变化的消息不再重复解析 Markdown。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.1.2",
         date: "2026-12-23",

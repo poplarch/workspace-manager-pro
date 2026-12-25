@@ -194,6 +194,9 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
     public var messages: [AIMessage]
     public var pendingAttachments: [AIAttachment]
     public var followUpSuggestions: [String]
+    /// Replaces the first `handoffMessageCount` messages when the next provider request is built.
+    public var handoffSummary: String
+    public var handoffMessageCount: Int
 
     public init(
         id: UUID = UUID(),
@@ -207,7 +210,9 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         isArchived: Bool = false,
         messages: [AIMessage] = [],
         pendingAttachments: [AIAttachment] = [],
-        followUpSuggestions: [String] = []
+        followUpSuggestions: [String] = [],
+        handoffSummary: String = "",
+        handoffMessageCount: Int = 0
     ) {
         self.id = id
         self.title = title
@@ -221,6 +226,8 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         self.messages = messages
         self.pendingAttachments = pendingAttachments
         self.followUpSuggestions = followUpSuggestions
+        self.handoffSummary = handoffSummary
+        self.handoffMessageCount = handoffMessageCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -237,6 +244,8 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         messages = try c.decodeIfPresent([AIMessage].self, forKey: .messages) ?? []
         pendingAttachments = try c.decodeIfPresent([AIAttachment].self, forKey: .pendingAttachments) ?? []
         followUpSuggestions = try c.decodeIfPresent([String].self, forKey: .followUpSuggestions) ?? []
+        handoffSummary = try c.decodeIfPresent(String.self, forKey: .handoffSummary) ?? ""
+        handoffMessageCount = try c.decodeIfPresent(Int.self, forKey: .handoffMessageCount) ?? 0
     }
 }
 

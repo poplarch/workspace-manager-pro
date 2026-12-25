@@ -20,7 +20,7 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 ## 5 Key Highlights
 
 ### 1. Workspace Management: Organize Files Without Moving Originals
-- **Zero-intrusion links**: Group scattered documents from Desktop, Downloads, and project folders into dedicated workspaces. Pressing `⌫` removes only the workspace entry (not the file on disk), with full `⌘Z` undo support.
+- **Zero-intrusion links**: Group scattered documents into workspaces. `⌫` removes only the list entry and `⌘Z` restores it. **Move to Trash** from the context menu deletes the file, updates every workspace list, and `⌘Z` can put the file back.
 - **Native Finder feel**: Pin frequent workspaces to the top, reorder by dragging, add file notes, fix broken paths automatically, rename original files in place with `⌥↩`, and preview any file instantly with `Space` (Quick Look).
 
 ### 2. Find Any File in 1 Second: Pinyin, Initials & Smart Filters
@@ -34,12 +34,12 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 - Automatically aggregates recently opened documents so you no longer have to dig through Finder folders.
 - Drag files onto the left workspace sidebar to archive, or press `⌘S` to auto-generate a smart workspace name from keywords or filenames. One-click restore (`⇧⌘R`) is also available for recent Word / Excel / PPT / PDF files.
 
-### 4. Built-in Gemini AI Assistant: Drop Files & Ask Away
-- **Ask anywhere**: Deep-dive in the multi-session AI workbench, or summon the standalone **Quick Chat** floating window anytime with `Ctrl+Alt+Space` without interrupting your current app.
-- **Effortless context**: Drag & drop files or images **anywhere** in the chat window, or paste screenshots with `⌘V`. Use `+ Workspace Files` to pick across multiple workspaces, inspect attached files, filter-remove, or clear all in one click.
-- **Offline document parsing**: Extracts text locally from PDF, Word, Excel, PPT, code, and plain text files, paired with Google web search grounding and collapsible thinking steps.
-- **Long-session minimap**: A left-edge question dot rail syncs as you scroll, shows clean plain-text hover previews, jumps straight to any turn on click, and automatically collapses older days into capsule groups.
-- **Rich rendering & follow-ups**: Renders Mermaid diagrams (with a zoomable preview window), KaTeX math formulas, syntax-highlighted code, embedded video cards, and smart follow-up suggestions. API keys are encrypted locally so app updates won't trigger repeated Keychain prompts.
+### 4. Built-in AI Assistant (Gemini and Grok): Drop Files & Ask Away
+- **Ask anywhere**: Deep-dive in the multi-session AI workbench, or summon the standalone **Quick Chat** floating window anytime with `Ctrl+Alt+Space`. Switch Gemini / Grok, the model, and thinking depth from the chat bar.
+- **Effortless context**: Drag and drop files or images anywhere in the chat, or paste screenshots with `⌘V`. Images and PDFs are sent to the provider you are using.
+- **Read links beside the chat**: Links in answers and citations open in a right-hand preview, mobile layout by default, with a desktop switch and an option to open in the system browser. The conversation column makes room while the preview is open.
+- **Long sessions**: A question rail stays on the left. Switching history does not reparse unchanged messages. Crossing providers can attach a summary or switch directly.
+- **Rich rendering**: Mermaid diagrams, KaTeX math, highlighted code, video cards, and follow-up suggestions. Gemini and Grok secrets stay in the login keychain, not in session files.
 
 ### 5. Dual Themes & Keyboard-First Workflow
 - Built-in **GitHub Light** and **JetBrains IDEA Dark** themes with system-sync and scheduled auto-switching, plus live UI font scaling (12–20px).
@@ -93,6 +93,7 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 | | `⌘S` / `⌫` / `⌘Z` | Save as new workspace / Remove entry / Undo |
 | **AI Chat** | `↩` / `⇧↩` | Send message / New line |
 | | `⌘V` / Drag & Drop | Paste or drop images/files anywhere as attachments |
+| | Click a link | Open a side preview (Esc closes it) |
 | | `⌘ + Click chip` | Send follow-up suggestion immediately (click to edit) |
 
 Press `⌘?` inside the app for the complete shortcut reference.

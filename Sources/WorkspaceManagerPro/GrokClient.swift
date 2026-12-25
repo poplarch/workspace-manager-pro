@@ -35,6 +35,7 @@ enum GrokClient {
         thinkingLevel: ThinkingLevel,
         systemPrompt: String,
         historyMessages: [AIMessage],
+        webSearchEnabled: Bool = false,
         onDelta: @escaping @MainActor (_ thinkingDelta: String, _ textDelta: String, _ totalTokens: Int?, _ sources: [AIGroundingSource]) -> Void
     ) async throws {
         try await streamChat(
@@ -45,6 +46,7 @@ enum GrokClient {
             thinkingLevel: thinkingLevel,
             systemPrompt: systemPrompt,
             historyMessages: historyMessages,
+            webSearchEnabled: webSearchEnabled,
             onDelta: onDelta
         )
     }
@@ -57,6 +59,7 @@ enum GrokClient {
         thinkingLevel: ThinkingLevel,
         systemPrompt: String,
         historyMessages: [AIMessage],
+        webSearchEnabled: Bool = false,
         onDelta: @escaping @MainActor (_ thinkingDelta: String, _ textDelta: String, _ totalTokens: Int?, _ sources: [AIGroundingSource]) -> Void
     ) async throws {
         let prepared = try preparedRequest(
@@ -65,6 +68,7 @@ enum GrokClient {
             thinkingLevel: thinkingLevel,
             systemPrompt: systemPrompt,
             historyMessages: historyMessages,
+            webSearchEnabled: webSearchEnabled,
             timeoutSeconds: timeoutSeconds
         )
         let session = GeminiClient.makeSession(proxyURL: proxyURL, timeoutSeconds: timeoutSeconds)
@@ -85,14 +89,84 @@ enum GrokClient {
             try Task.checkCancellation()
             switch decoder.feed(line) {
             case .ignore:
-                continue
+                await flushPending(decoder: &decoder, onDelta: onDelta)
             case .done:
+                await flushPending(decoder: &decoder, onDelta: onDelta)
                 return
             case .failed(let message):
                 throw GrokClientError.httpError(http.statusCode, message)
+            case .reasoning(let text):
+                let side = takePending(decoder: &decoder)
+                await onDelta(text, "", side.tokens, side.sources)
             case .delta(let text):
-                await onDelta("", text, nil, [])
+                let side = takePending(decoder: &decoder)
+                await onDelta("", text, side.tokens, side.sources)
             }
+        }
+        await flushPending(decoder: &decoder, onDelta: onDelta)
+    }
+
+    private static func takePending(decoder: inout GrokEventDecoder) -> (tokens: Int?, sources: [AIGroundingSource]) {
+        let side = (decoder.pendingTokens, decoder.pendingSources)
+        decoder.pendingTokens = nil
+        decoder.pendingSources = []
+        return side
+    }
+
+    private static func flushPending(
+        decoder: inout GrokEventDecoder,
+        onDelta: @escaping @MainActor (String, String, Int?, [AIGroundingSource]) -> Void
+    ) async {
+        let side = takePending(decoder: &decoder)
+        guard side.tokens != nil || !side.sources.isEmpty else { return }
+        await onDelta("", "", side.tokens, side.sources)
+    }
+
+    static func generateFollowUpQuestions(
+        route: GrokChatRoute,
+        proxyURL: String,
+        timeoutSeconds: Int,
+        modelId: String,
+        userPrompt: String,
+        assistantReply: String
+    ) async -> [String] {
+        let reply = assistantReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reply.isEmpty else { return [] }
+        let prompt = """
+        根据以下对话，站在用户视角预测下一步最可能继续追问的 3 个简短具体问题（每条不超过 22 个字，直接输出 JSON 字符串数组，例如 ["问题1", "问题2", "问题3"]，不要输出任何其他解释）：
+
+        用户问题：\(String(userPrompt.prefix(400)))
+
+        AI 回复摘要：\(String(reply.prefix(1500)))
+        """
+        do {
+            let body = try GrokTransport.followUpBody(model: modelId, prompt: prompt)
+            var request: URLRequest
+            switch route {
+            case .apiKey(let apiKey):
+                let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty else { return [] }
+                request = URLRequest(url: GrokTransport.apiResponsesURL)
+                request.setValue(GrokTransport.authorizationValue(key), forHTTPHeaderField: "Authorization")
+            case .subscription(let accessToken):
+                let token = accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !token.isEmpty else { return [] }
+                request = URLRequest(url: GrokTransport.subscriptionResponsesURL)
+                for (field, value) in GrokTransport.subscriptionHeaders(accessToken: token) {
+                    request.setValue(value, forHTTPHeaderField: field)
+                }
+            }
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let limit = TimeInterval(min(30, max(12, timeoutSeconds)))
+            request.timeoutInterval = limit
+            request.httpBody = body
+            let session = GeminiClient.makeSession(proxyURL: proxyURL, timeoutSeconds: Int(limit))
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return [] }
+            return GeminiResponseParser.parseFollowUpJSONArray(from: GrokTransport.outputText(from: data))
+        } catch {
+            return []
         }
     }
 
@@ -152,12 +226,29 @@ enum GrokClient {
         thinkingLevel: ThinkingLevel,
         systemPrompt: String,
         historyMessages: [AIMessage],
+        webSearchEnabled: Bool,
         timeoutSeconds: Int
     ) throws -> URLRequest {
         switch route {
         case .apiKey(let apiKey):
             let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty else { throw GrokClientError.missingAPIKey }
+            if webSearchEnabled || GrokTransport.containsInlineFile(historyMessages) {
+                var request = URLRequest(url: GrokTransport.apiResponsesURL)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                request.setValue(GrokTransport.authorizationValue(key), forHTTPHeaderField: "Authorization")
+                request.timeoutInterval = TimeInterval(max(15, min(600, timeoutSeconds)))
+                request.httpBody = try GrokTransport.responsesBody(
+                    model: modelId,
+                    systemPrompt: systemPrompt,
+                    history: historyMessages,
+                    reasoning: thinkingLevel,
+                    webSearch: true
+                )
+                return request
+            }
             var request = URLRequest(url: GrokTransport.chatCompletionsURL)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -183,7 +274,8 @@ enum GrokClient {
                 model: modelId,
                 systemPrompt: systemPrompt,
                 history: historyMessages,
-                reasoning: thinkingLevel
+                reasoning: thinkingLevel,
+                webSearch: webSearchEnabled
             )
             return request
         }

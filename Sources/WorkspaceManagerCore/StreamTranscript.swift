@@ -41,3 +41,25 @@ public enum StreamTranscript {
         generation == currentGeneration
     }
 }
+
+public enum ConversationHandoff {
+    public static func outboundMessages(messages: [AIMessage], summary: String, coveredCount: Int) -> [AIMessage] {
+        let clean = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let covered = min(max(0, coveredCount), messages.count)
+        guard !clean.isEmpty, covered > 0 else { return messages }
+        let brief = AIMessage(
+            role: .user,
+            content: "以下是此前对话的摘要，请据此继续，不要复述摘要本身：\n\(clean)"
+        )
+        return [brief] + Array(messages.dropFirst(covered))
+    }
+
+    public static func plainTranscript(_ messages: [AIMessage]) -> String {
+        messages.compactMap { message in
+            let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let who = message.role == .user ? "用户" : "助手"
+            return "\(who)：\(text)"
+        }.joined(separator: "\n\n")
+    }
+}

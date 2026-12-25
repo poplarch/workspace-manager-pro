@@ -29,6 +29,20 @@ dist/
 *.profdata
 .coverage/
 coverage/
+build/
+.cache/
+tmp/
+.tmp/
+*.orig
+*.rej
+
+# Secrets if an app data directory is copied into the repo
+.api_key.key
+.api_key.enc
+*.pem
+*.p12
+.env
+.env.*
 
 # Logs & Editors
 *.log
@@ -36,6 +50,9 @@ coverage/
 *~
 .vscode/
 .idea/
+*.crash
+*.ips
+*.trace
 
 # Local architecture audit (do not publish)
 ASSESSMENT.md

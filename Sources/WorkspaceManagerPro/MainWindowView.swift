@@ -13,6 +13,7 @@ struct MainWindowView: View {
     @FocusState private var wsFilterFocused: Bool
     @FocusState private var histFilterFocused: Bool
     @StateObject private var local = MainWindowLocalState()
+    @ObservedObject private var webPreview = WebPreviewPanelController.shared
 
     var body: some View {
         let pal = state.palette
@@ -21,63 +22,74 @@ struct MainWindowView: View {
                 .layoutPriority(1)
                 .zIndex(10)
 
-            if state.activeTab == .ai {
-                AIAssistantView(state: state)
-                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    .clipped()
-                    .zIndex(0)
-            } else {
-                HStack(spacing: 0) {
-                    if state.sidebarVisible {
-                        WorkspaceSidebarView(state: state)
-                            .frame(width: state.sidebarWidth)
+            HStack(spacing: 0) {
+                Group {
+                    if state.activeTab == .ai {
+                        AIAssistantView(state: state)
+                            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                            .clipped()
+                    } else {
+                        HStack(spacing: 0) {
+                            if state.sidebarVisible {
+                                WorkspaceSidebarView(state: state)
+                                    .frame(width: state.sidebarWidth)
 
-                        // Draggable splitter handle (10px hit area)
-                        Rectangle()
-                            .fill(Color.clear)
-                            .frame(width: 10)
-                            .contentShape(Rectangle())
-                            .onHover { hovering in
-                                if hovering {
-                                    NSCursor.resizeLeftRight.push()
-                                } else {
-                                    NSCursor.pop()
-                                }
-                            }
-                            .gesture(
-                                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                    .onChanged { value in
-                                        if local.dragStartWidth == nil {
-                                            local.dragStartWidth = state.sidebarWidth
+                                // Draggable splitter handle (10px hit area)
+                                Rectangle()
+                                    .fill(Color.clear)
+                                    .frame(width: 10)
+                                    .contentShape(Rectangle())
+                                    .onHover { hovering in
+                                        if hovering {
+                                            NSCursor.resizeLeftRight.push()
+                                        } else {
+                                            NSCursor.pop()
                                         }
-                                        let base = local.dragStartWidth ?? state.sidebarWidth
-                                        let next = max(180, min(480, base + value.translation.width))
-                                        state.sidebarWidth = next
                                     }
-                                    .onEnded { _ in
-                                        local.dragStartWidth = nil
-                                        state.saveWindowGeometry()
-                                    }
-                            )
-                    }
+                                    .gesture(
+                                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                            .onChanged { value in
+                                                if local.dragStartWidth == nil {
+                                                    local.dragStartWidth = state.sidebarWidth
+                                                }
+                                                let base = local.dragStartWidth ?? state.sidebarWidth
+                                                let next = max(180, min(480, base + value.translation.width))
+                                                state.sidebarWidth = next
+                                            }
+                                            .onEnded { _ in
+                                                local.dragStartWidth = nil
+                                                state.saveWindowGeometry()
+                                            }
+                                    )
+                            }
 
-                    ZStack {
-                        workspaceDetailCard(pal: pal)
-                            .opacity(state.activeTab == .workspaces ? 1 : 0)
-                            .allowsHitTesting(state.activeTab == .workspaces)
-                            .zIndex(state.activeTab == .workspaces ? 1 : 0)
+                            ZStack {
+                                workspaceDetailCard(pal: pal)
+                                    .opacity(state.activeTab == .workspaces ? 1 : 0)
+                                    .allowsHitTesting(state.activeTab == .workspaces)
+                                    .zIndex(state.activeTab == .workspaces ? 1 : 0)
 
-                        historyDetailCard(pal: pal)
-                            .opacity(state.activeTab == .history ? 1 : 0)
-                            .allowsHitTesting(state.activeTab == .history)
-                            .zIndex(state.activeTab == .history ? 1 : 0)
+                                historyDetailCard(pal: pal)
+                                    .opacity(state.activeTab == .history ? 1 : 0)
+                                    .allowsHitTesting(state.activeTab == .history)
+                                    .zIndex(state.activeTab == .history ? 1 : 0)
+                            }
+                            .frame(minWidth: webPreview.url == nil ? 460 : 280, maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
+                        .padding(.bottom, 8)
                     }
-                    .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if webPreview.url != nil {
+                    WebPreviewDrawer(preview: webPreview, palette: pal)
+                        .transition(.move(edge: .trailing))
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .zIndex(0)
 
             // Status Bar
             HStack {
@@ -90,6 +102,7 @@ struct MainWindowView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
         }
+        .animation(.easeOut(duration: 0.22), value: webPreview.url)
         .background(Color(hex: pal.bgWin))
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(pal.isDark ? .dark : .light)
@@ -568,51 +581,6 @@ struct MainWindowView: View {
         .cornerRadius(12)
     }
 }
-
-// MARK: - Reusable Styled Controls
-
-struct InlineFilterField: View {
-    @Binding var text: String
-    let placeholder: String
-    let palette: ThemePalette
-    let fontSize: CGFloat
-    var isFocused: FocusState<Bool>.Binding
-    var onSubmit: () -> Void
-    var onEscape: () -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .font(.system(size: fontSize))
-                .foregroundColor(Color(hex: palette.text))
-                .focused(isFocused)
-                .onSubmit(onSubmit)
-                .onExitCommand(perform: onEscape)
-
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color(hex: palette.textMuted))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(Color(hex: isFocused.wrappedValue ? palette.bgCard : palette.bgElevated))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(Color(hex: isFocused.wrappedValue ? palette.focusBorder : palette.border), lineWidth: 1)
-        )
-        .cornerRadius(6)
-        .help("支持拼音/首字母、备注检索\n组合：空格(与)  |(或)  !(排除)\n限定：all:跨全区  ext:pdf,docx  path:目录（或 /）\n快捷键：⌘F 聚焦 · ↩ 打开首项 · Esc 清空")
-    }
-}
-
 extension View {
     /// Esc clears committed text. Marked IME text is left for the text system to cancel.
     func clearInputOnEscape(_ text: Binding<String>) -> some View {
@@ -624,58 +592,3 @@ extension View {
     }
 }
 
-struct CardButtonStyle: ButtonStyle {
-    let palette: ThemePalette
-    let fontSize: CGFloat
-    var height: CGFloat = 34
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: fontSize, weight: .medium))
-            .foregroundColor(Color(hex: palette.text))
-            .padding(.horizontal, 14)
-            .frame(height: height)
-            .background(Color(hex: configuration.isPressed ? palette.bgPressed : palette.bgCard))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color(hex: palette.border), lineWidth: 1)
-            )
-            .cornerRadius(6)
-    }
-}
-
-struct PrimaryButtonStyle: ButtonStyle {
-    let palette: ThemePalette
-    let fontSize: CGFloat
-    var height: CGFloat = 34
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: fontSize, weight: .semibold))
-            .foregroundColor(.white)
-            .padding(.horizontal, 14)
-            .frame(height: height)
-            .background(Color(hex: configuration.isPressed ? palette.accentPressed : palette.accent))
-            .cornerRadius(6)
-    }
-}
-
-struct DangerButtonStyle: ButtonStyle {
-    let palette: ThemePalette
-    let fontSize: CGFloat
-    var height: CGFloat = 34
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: fontSize, weight: .medium))
-            .foregroundColor(Color(hex: palette.danger))
-            .padding(.horizontal, 14)
-            .frame(height: height)
-            .background(Color(hex: configuration.isPressed ? palette.dangerHover : palette.bgCard))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color(hex: palette.border), lineWidth: 1)
-            )
-            .cornerRadius(6)
-    }
-}

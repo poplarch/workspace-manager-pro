@@ -1,6 +1,6 @@
 import AppKit
 
-public struct ThemePalette {
+public struct ThemePalette: Equatable {
     public let name: String
     public let isDark: Bool
 

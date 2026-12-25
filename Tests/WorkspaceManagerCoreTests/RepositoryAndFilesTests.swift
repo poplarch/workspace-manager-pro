@@ -385,6 +385,19 @@ enum RepositoryAndFilesTests {
             expectEqual(repo.loadFileList(url: repo.wsURL("甲")), [keepA], "first workspace drops only the trashed path")
             expectEqual(repo.loadFileList(url: repo.wsURL("乙")), [keepB], "second workspace drops only the trashed path")
             expectEqual(repo.getNote(for: path), "", "trashed path note is removed")
+            let undo = moved.undo
+            expectEqual(undo?.files.map(\.originalPath), [path], "undo remembers the original path")
+            let names = Set(undo?.lists.map(\.fileName) ?? [])
+            expectEqual(names, Set(["甲.txt", "乙.txt"]), "undo remembers every changed list")
+            let problems = UserFileGateway.restoreTrashed(repo: repo, record: undo!)
+            expectEqual(problems, [], "putting the file back reports no problem")
+            expectEqual(try String(contentsOf: source, encoding: .utf8), "shared", "the file is back at its original path")
+            expect(!FileManager.default.fileExists(atPath: undo!.files[0].trashPath), "the trash copy is removed")
+            expectEqual(repo.loadFileList(url: repo.wsURL("甲")), [path, keepA], "the first list is restored")
+            expectEqual(repo.loadFileList(url: repo.wsURL("乙")), [path, keepB], "the second list is restored")
+            expectEqual(repo.getNote(for: path), "待删", "the note is restored")
+            repo.saveFileList(url: repo.wsURL("甲"), paths: [keepA])
+            repo.saveFileList(url: repo.wsURL("乙"), paths: [keepB])
 
             let again = docs.appendingPathComponent("again.txt")
             try Data("again".utf8).write(to: again)
@@ -423,7 +436,12 @@ private struct RelocatingTrash: UserFileTrashing {
     }
 
     func trashItem(at url: URL) throws {
+        _ = try trashItemReportingLocation(at: url)
+    }
+
+    func trashItemReportingLocation(at url: URL) throws -> URL? {
         let destination = url.deletingLastPathComponent().appendingPathComponent("trashed-" + url.lastPathComponent)
         try FileManager.default.moveItem(at: url, to: destination)
+        return destination
     }
 }

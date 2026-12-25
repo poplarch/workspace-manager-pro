@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.setActivationPolicy(.regular)
+        if let iconURL = Bundle.main.url(forResource: "app_icon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = icon
+        }
         DispatchQueue.main.async {
             if let win = NSApp.windows.first {
                 self.configureWindow(win)
@@ -133,6 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                    textView.hasMarkedText() || !textView.string.isEmpty {
                     return event
                 }
+                if WebPreviewPanelController.shared.url != nil {
+                    WebPreviewPanelController.shared.close()
+                    return nil
+                }
                 if QuickLookCoordinator.shared.isVisible || event.window === state.mainWindow {
                     state.handleEscapeKey()
                     return nil
@@ -202,6 +210,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let flagsMonitor {
             NSEvent.removeMonitor(flagsMonitor)
             self.flagsMonitor = nil
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard let state = appState else { return }
+        if state.mainWindow?.isVisible != true {
+            state.bringToFront()
         }
     }
 

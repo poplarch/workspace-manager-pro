@@ -3,20 +3,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WorkspaceManagerCore
 
-final class QuickChatPanel: NSPanel {
-    var onEscapePressed: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        if let textView = firstResponder as? NSTextView, textView.hasMarkedText() {
-            return
-        }
-        onEscapePressed?()
-    }
-}
-
 final class QuickChatPanelController: NSObject, NSWindowDelegate {
     private var panel: QuickChatPanel?
     weak var appState: AppState?
@@ -164,6 +150,7 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
         AttachmentPreviewPanelController.shared.owns(window)
             || MermaidPreviewPanelController.shared.owns(window)
             || MediaPlayerPanelController.shared.owns(window)
+            || WebPreviewPanelController.shared.owns(window)
     }
 
     @MainActor
@@ -171,6 +158,7 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
         AttachmentPreviewPanelController.shared.containsScreenPoint(point)
             || MermaidPreviewPanelController.shared.containsScreenPoint(point)
             || MediaPlayerPanelController.shared.containsScreenPoint(point)
+            || WebPreviewPanelController.shared.containsScreenPoint(point)
     }
 
     private func updatePanelExpansion(_ expanded: Bool, animated: Bool = true) {
@@ -447,7 +435,12 @@ struct QuickChatPanelView: View {
                                 } else {
                                     VStack(alignment: .leading, spacing: 8) {
                                         if !msg.thinking.isEmpty {
-                                            DisclosureGroup("思考过程") {
+                                            let grokSummary = msg.modelId.lowercased().contains("grok")
+                                            let live = msg.id == ai.quickMessages.last?.id && ai.quickStreaming && msg.content.isEmpty
+                                            let title = live
+                                                ? "\(grokSummary ? "思考摘要" : "思考中")（\(msg.thinking.count) 字）..."
+                                                : "\(grokSummary ? "思考摘要" : "思考过程")（\(msg.thinking.count) 字）"
+                                            DisclosureGroup(title) {
                                                 MarkdownTextView(
                                                     text: msg.thinking,
                                                     palette: pal,
@@ -482,7 +475,9 @@ struct QuickChatPanelView: View {
                                                 HStack(spacing: 6) {
                                                     ForEach(msg.sources) { src in
                                                         if let url = URL(string: src.url) {
-                                                            Link(destination: url) {
+                                                            Button {
+                                                                WebPreviewPanelController.shared.show(url: url, palette: pal)
+                                                            } label: {
                                                                 HStack(spacing: 4) {
                                                                     Image(systemName: "globe")
                                                                         .font(.system(size: 10))
@@ -496,6 +491,7 @@ struct QuickChatPanelView: View {
                                                                 .background(Color(hex: pal.accentTint))
                                                                 .cornerRadius(5)
                                                             }
+                                                            .buttonStyle(.plain)
                                                         }
                                                     }
                                                 }
@@ -701,7 +697,7 @@ struct QuickChatPanelView: View {
                     .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
-                .help("开启或关闭 Google 联网搜索")
+                .help(ai.config.provider == .grok ? "开启后 Grok 使用 web_search，关闭则不联网" : "开启后 Gemini 使用 Google 搜索，关闭则不联网")
 
                 Spacer()
 

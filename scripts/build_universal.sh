@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 
 APP_NAME="工作区管理器 Pro"
 BUNDLE_ID="com.yangfan.workspacemanager.pro"
-VERSION="${1:-${APP_VERSION:-1.1.2}}"
+VERSION="${1:-${APP_VERSION:-1.2.0}}"
 VERSION="${VERSION#v}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"

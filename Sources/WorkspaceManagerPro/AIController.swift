@@ -1,30 +1,28 @@
 import AppKit
+import Combine
 import Foundation
 import WorkspaceManagerCore
 
-struct ChatModelChoice: Identifiable, Hashable {
-    var provider: AIProvider
-    var modelId: String
-    var displayName: String
-    var usageCount: Int
-    var isPinned: Bool
-
-    var id: String { "\(provider.rawValue)|\(modelId)" }
-
-    func label(showProvider: Bool) -> String {
-        showProvider ? "\(provider.displayName) · \(displayName)" : displayName
-    }
-}
-
-// Main-thread owned ObservableObject; all @Published mutations run on MainActor / DispatchQueue.main.async.
 final class AIController: ObservableObject, @unchecked Sendable {
     let store: AISessionStore
+    let objectWillChange = ObservableObjectPublisher()
+    private var selectionBatchDepth = 0
+
+    private func noteSelectionChange() {
+        guard selectionBatchDepth == 0 else { return }
+        objectWillChange.send()
+    }
 
     @Published var config: AIConfig
     @Published var apiKey: String
     @Published var grokAPIKey: String
     @Published var sessions: [AIChatSession] = []
-    @Published var activeSessionId: UUID?
+    var activeSessionId: UUID? {
+        willSet {
+            guard newValue != activeSessionId else { return }
+            noteSelectionChange()
+        }
+    }
     @Published var availableModels: [AIModelOption] = []
     @Published var grokModelIDs: [String] = []
     @Published var grokSignedIn: Bool = false
@@ -34,9 +32,27 @@ final class AIController: ObservableObject, @unchecked Sendable {
 
     @Published var composerText: String = ""
     @Published var isStreaming: Bool = false
-    @Published var errorMessage: String? = nil
-    @Published var followUpSuggestions: [String] = []
-    @Published var isGeneratingFollowUps: Bool = false
+    var errorMessage: String? = nil {
+        willSet {
+            guard newValue != errorMessage else { return }
+            noteSelectionChange()
+        }
+    }
+    @Published var handoffStatus: String = ""
+    @Published var handoffNotice: String = ""
+    private var handoffNoticeToken: UUID?
+    var followUpSuggestions: [String] = [] {
+        willSet {
+            guard newValue != followUpSuggestions else { return }
+            noteSelectionChange()
+        }
+    }
+    var isGeneratingFollowUps: Bool = false {
+        willSet {
+            guard newValue != isGeneratingFollowUps else { return }
+            noteSelectionChange()
+        }
+    }
     @Published var renamingSessionId: UUID? = nil
     @Published var renamingSessionTitle: String = ""
     @Published var showArchivedSessions: Bool = false
@@ -298,7 +314,76 @@ final class AIController: ObservableObject, @unchecked Sendable {
         if let idx = activeSessionIndex {
             sessions[idx].provider = provider
             sessions[idx].modelId = modelId
+            sessions[idx].thinkingLevel = provider == .grok ? config.grokThinkingLevel : config.thinkingLevel
             store.saveSession(sessions[idx])
+        }
+    }
+
+    func handoffCurrentSession(to provider: AIProvider, modelId: String) {
+        guard !isStreaming, handoffStatus.isEmpty, let idx = activeSessionIndex else { return }
+        let source = sessions[idx]
+        let prior = ConversationHandoff.outboundMessages(
+            messages: source.messages,
+            summary: source.handoffSummary,
+            coveredCount: source.handoffMessageCount
+        )
+        let transcript = ConversationHandoff.plainTranscript(prior)
+        guard !transcript.isEmpty else {
+            selectChatModel(provider: provider, modelId: modelId)
+            return
+        }
+        let sourceProvider = source.provider
+        let sourceModel = source.modelId
+        let sourceThinking = source.thinkingLevel
+        let targetName = provider.displayName
+        let sourceName = sourceProvider.displayName
+        handoffStatus = "正在用 \(sourceName) 生成摘要，准备交给 \(targetName)…"
+        let prompt = """
+        请把下面的对话压缩成一份供另一个模型继续讨论的摘要。保留结论、决定、关键事实、文件要点和尚未完成的问题。用中文，不超过 800 字。只输出摘要。
+
+        \(transcript.prefix(24_000))
+        """
+        Task { [weak self] in
+            guard let self else { return }
+            var summary = ""
+            do {
+                try await self.openProviderStream(
+                    provider: sourceProvider,
+                    modelId: sourceModel,
+                    thinking: sourceThinking,
+                    history: [AIMessage(role: .user, content: prompt)]
+                ) { _, textDelta, _, _ in
+                    summary += textDelta
+                }
+                let clean = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else { throw GrokClientError.invalidResponse }
+                await MainActor.run {
+                    guard let sIdx = self.activeSessionIndex, self.sessions[sIdx].id == source.id else {
+                        self.handoffStatus = ""
+                        return
+                    }
+                    self.sessions[sIdx].handoffSummary = clean
+                    self.sessions[sIdx].handoffMessageCount = self.sessions[sIdx].messages.count
+                    self.handoffStatus = ""
+                    self.selectChatModel(provider: provider, modelId: modelId)
+                    let notice = "已交给 \(targetName)。之后只发送摘要和这之后的新发言。"
+                    let token = UUID()
+                    self.handoffNotice = notice
+                    self.handoffNoticeToken = token
+                    Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 3_500_000_000)
+                        await MainActor.run {
+                            guard let self, self.handoffNoticeToken == token else { return }
+                            self.handoffNotice = ""
+                        }
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.handoffStatus = ""
+                    self.errorMessage = "摘要失败，未切换模型：\(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -455,12 +540,20 @@ final class AIController: ObservableObject, @unchecked Sendable {
             commitRenameSession()
         }
         guard !isStreaming else { return }
-        activeSessionId = id
-        errorMessage = nil
         followUpTask?.cancel()
         followUpTask = nil
-        isGeneratingFollowUps = false
-        followUpSuggestions = sessions.first(where: { $0.id == id })?.followUpSuggestions ?? []
+        let suggestions = sessions.first(where: { $0.id == id })?.followUpSuggestions ?? []
+        let changesSession = activeSessionId != id
+        let changesError = errorMessage != nil
+        let changesFollow = isGeneratingFollowUps || followUpSuggestions != suggestions
+        guard changesSession || changesError || changesFollow else { return }
+        selectionBatchDepth += 1
+        objectWillChange.send()
+        if changesSession { activeSessionId = id }
+        if changesError { errorMessage = nil }
+        if isGeneratingFollowUps { isGeneratingFollowUps = false }
+        if followUpSuggestions != suggestions { followUpSuggestions = suggestions }
+        selectionBatchDepth -= 1
     }
 
     var navigableSessions: [AIChatSession] {
@@ -603,6 +696,10 @@ final class AIController: ObservableObject, @unchecked Sendable {
     func clearCurrentSessionMessages() {
         guard !isStreaming, let idx = activeSessionIndex else { return }
         sessions[idx].messages.removeAll()
+        sessions[idx].handoffSummary = ""
+        sessions[idx].handoffMessageCount = 0
+        handoffNotice = ""
+        handoffNoticeToken = nil
         sessions[idx].updatedAt = Date().timeIntervalSince1970
         errorMessage = nil
         clearMainFollowUps(persistToActiveSession: true)
@@ -632,7 +729,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     func sendCurrentMessage(overrideText: String? = nil) {
-        guard !isStreaming else { return }
+        guard !isStreaming, handoffStatus.isEmpty else { return }
         let raw = (overrideText ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let idx = activeSessionIndex else { return }
         let attachments = sessions[idx].pendingAttachments
@@ -667,7 +764,11 @@ final class AIController: ObservableObject, @unchecked Sendable {
         store.saveSession(sessions[idx])
 
         let sessionId = sessions[idx].id
-        let historyToSend = Array(sessions[idx].messages.dropLast())
+        let historyToSend = ConversationHandoff.outboundMessages(
+            messages: Array(sessions[idx].messages.dropLast()),
+            summary: sessions[idx].handoffSummary,
+            coveredCount: sessions[idx].handoffMessageCount
+        )
         let startTime = Date()
         streamGeneration += 1
         let generation = streamGeneration
@@ -711,8 +812,9 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.streamGeneration) else { return }
                     self.isStreaming = false
                     self.streamTask = nil
-                    if chatProvider == .gemini && self.config.autoFollowUpEnabled && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.triggerMainFollowUps(sessionId: sessionId, modelId: modelId, userPrompt: promptText, assistantReply: replyText)
+                    if chatProvider == .gemini || chatProvider == .grok,
+                       self.config.autoFollowUpEnabled && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.triggerMainFollowUps(sessionId: sessionId, provider: chatProvider, modelId: modelId, userPrompt: promptText, assistantReply: replyText)
                     }
                 }
             } catch is CancellationError {
@@ -797,7 +899,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     modelId: modelId,
                     thinking: thinking,
                     history: historyToSend
-                ) { thoughtDelta, textDelta, _, sourcesChunk in
+                ) { thoughtDelta, textDelta, totalTokens, sourcesChunk in
                     DispatchQueue.main.async {
                         guard StreamTranscript.applyDelta(
                             messages: &self.quickMessages,
@@ -807,6 +909,9 @@ final class AIController: ObservableObject, @unchecked Sendable {
                             thoughtDelta: thoughtDelta,
                             textDelta: textDelta
                         ), let idx = self.quickMessages.firstIndex(where: { $0.id == assistantId }) else { return }
+                        if let tok = totalTokens {
+                            self.quickMessages[idx].tokenCount = tok
+                        }
                         for src in sourcesChunk where !self.quickMessages[idx].sources.contains(where: { $0.url == src.url }) {
                             self.quickMessages[idx].sources.append(src)
                         }
@@ -826,12 +931,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
                 guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.quickGeneration) else { return }
                 self.quickStreaming = false
                 self.quickTask = nil
-                if chatProvider == .gemini && self.quickError == nil,
+                if (chatProvider == .gemini || chatProvider == .grok) && self.quickError == nil,
                    self.config.autoFollowUpEnabled,
                    let last = self.quickMessages.last,
                    last.role == .assistant,
                    !last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.triggerQuickFollowUps(modelId: modelId, userPrompt: q, assistantReply: last.content)
+                    self.triggerQuickFollowUps(provider: chatProvider, modelId: modelId, userPrompt: q, assistantReply: last.content)
                 }
             }
         }
@@ -1010,25 +1115,18 @@ final class AIController: ObservableObject, @unchecked Sendable {
                 thinkingLevel: thinking,
                 systemPrompt: config.systemPrompt,
                 historyMessages: history,
+                webSearchEnabled: config.webSearchEnabled,
                 onDelta: onDelta
             )
         }
     }
 
-    private func triggerMainFollowUps(sessionId: UUID, modelId: String, userPrompt: String, assistantReply: String) {
+    private func triggerMainFollowUps(sessionId: UUID, provider: AIProvider, modelId: String, userPrompt: String, assistantReply: String) {
         clearMainFollowUps()
         isGeneratingFollowUps = true
         followUpTask = Task { [weak self] in
             guard let self = self else { return }
-            let questions = await GeminiClient.generateFollowUpQuestions(
-                apiKey: self.apiKey,
-                baseURL: self.config.baseURL,
-                proxyURL: self.config.proxyURL,
-                timeoutSeconds: self.config.timeoutSeconds,
-                modelId: modelId,
-                userPrompt: userPrompt,
-                assistantReply: assistantReply
-            )
+            let questions = await self.followUpQuestions(provider: provider, modelId: modelId, userPrompt: userPrompt, assistantReply: assistantReply)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 self.isGeneratingFollowUps = false
@@ -1043,26 +1141,47 @@ final class AIController: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private func triggerQuickFollowUps(modelId: String, userPrompt: String, assistantReply: String) {
+    private func triggerQuickFollowUps(provider: AIProvider, modelId: String, userPrompt: String, assistantReply: String) {
         clearQuickFollowUps()
         isGeneratingQuickFollowUps = true
         quickFollowUpTask = Task { [weak self] in
             guard let self = self else { return }
-            let questions = await GeminiClient.generateFollowUpQuestions(
-                apiKey: self.apiKey,
-                baseURL: self.config.baseURL,
-                proxyURL: self.config.proxyURL,
-                timeoutSeconds: self.config.timeoutSeconds,
-                modelId: modelId,
-                userPrompt: userPrompt,
-                assistantReply: assistantReply
-            )
+            let questions = await self.followUpQuestions(provider: provider, modelId: modelId, userPrompt: userPrompt, assistantReply: assistantReply)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 self.isGeneratingQuickFollowUps = false
                 if !self.quickStreaming && !self.quickMessages.isEmpty {
                     self.quickFollowUpSuggestions = questions
                 }
+            }
+        }
+    }
+
+    private func followUpQuestions(provider: AIProvider, modelId: String, userPrompt: String, assistantReply: String) async -> [String] {
+        switch provider {
+        case .gemini:
+            return await GeminiClient.generateFollowUpQuestions(
+                apiKey: apiKey,
+                baseURL: config.baseURL,
+                proxyURL: config.proxyURL,
+                timeoutSeconds: config.timeoutSeconds,
+                modelId: modelId,
+                userPrompt: userPrompt,
+                assistantReply: assistantReply
+            )
+        case .grok:
+            do {
+                let route = try await grokRoute()
+                return await GrokClient.generateFollowUpQuestions(
+                    route: route,
+                    proxyURL: config.proxyURL,
+                    timeoutSeconds: config.timeoutSeconds,
+                    modelId: modelId,
+                    userPrompt: userPrompt,
+                    assistantReply: assistantReply
+                )
+            } catch {
+                return []
             }
         }
     }

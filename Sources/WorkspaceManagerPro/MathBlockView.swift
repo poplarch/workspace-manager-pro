@@ -146,22 +146,26 @@ struct KaTeXWebView: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
-        let ucc = WKUserContentController()
-        ucc.add(context.coordinator, name: "katexBridge")
-
-        let cfg = WKWebViewConfiguration()
-        cfg.userContentController = ucc
-
-        let webView = PassThroughScrollWKWebView(frame: .zero, configuration: cfg)
-        webView.setValue(false, forKey: "drawsBackground")
-        context.coordinator.webView = webView
-        loadHTML(into: webView, context: context)
-        return webView
+    func makeNSView(context: Context) -> VisibleWebContainer {
+        let host = VisibleWebContainer()
+        host.onVisible = {
+            guard context.coordinator.webView == nil else { return nil }
+            let ucc = WKUserContentController()
+            ucc.add(context.coordinator, name: "katexBridge")
+            let cfg = WKWebViewConfiguration()
+            cfg.userContentController = ucc
+            let webView = PassThroughScrollWKWebView(frame: .zero, configuration: cfg)
+            webView.setValue(false, forKey: "drawsBackground")
+            context.coordinator.webView = webView
+            context.coordinator.parent.loadHTML(into: webView, context: context)
+            return webView
+        }
+        return host
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ host: VisibleWebContainer, context: Context) {
         context.coordinator.parent = self
+        guard let webView = context.coordinator.webView else { return }
         if context.coordinator.lastLatex != latex || context.coordinator.lastIsDark != isDark {
             loadHTML(into: webView, context: context)
         }

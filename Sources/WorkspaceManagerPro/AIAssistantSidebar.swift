@@ -10,7 +10,7 @@ extension AIAssistantView {
         let activeSessions = ai.sessions.filter { !$0.isArchived && sessionMatchesQuery($0, query: query) }
         let archivedSessions = ai.sessions.filter { $0.isArchived && sessionMatchesQuery($0, query: query) }
         let anyActivePinned = activeSessions.contains(where: \.isPinned)
-        let expandArchived = ai.showArchivedSessions || (!query.isEmpty && !archivedSessions.isEmpty) || (ai.activeSession?.isArchived == true)
+        let expandArchived = local.archiveExpanded
 
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -79,29 +79,30 @@ extension AIAssistantView {
                                 Divider()
                                     .padding(.vertical, 6)
 
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
-                                        ai.showArchivedSessions.toggle()
-                                    }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: expandArchived ? "chevron.down" : "chevron.right")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundColor(Color(hex: pal.textMuted))
-                                            .frame(width: 12)
-                                        Image(systemName: "archivebox")
-                                            .font(.system(size: 11))
-                                            .foregroundColor(Color(hex: pal.textSec))
-                                        Text("已归档 (\(archivedSessions.count))")
-                                            .font(.system(size: max(11.5, state.fontSize - 1.5), weight: .medium))
-                                            .foregroundColor(Color(hex: pal.textSec))
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .contentShape(Rectangle())
+                                HStack(spacing: 5) {
+                                    Image(systemName: expandArchived ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(Color(hex: pal.textMuted))
+                                        .frame(width: 12)
+                                    Image(systemName: "archivebox")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(Color(hex: pal.textSec))
+                                    Text("已归档 (\(archivedSessions.count))")
+                                        .font(.system(size: max(11.5, state.fontSize - 1.5), weight: .medium))
+                                        .foregroundColor(Color(hex: pal.textSec))
+                                    Spacer()
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                                .overlay {
+                                    ArchiveHeaderButton {
+                                        local.archiveExpanded.toggle()
+                                        ai.showArchivedSessions = local.archiveExpanded
+                                    }
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                                .help(expandArchived ? "收起已归档会话" : "展开已归档会话")
 
                                 if expandArchived {
                                     ForEach(archivedSessions) { session in
@@ -114,6 +115,17 @@ extension AIAssistantView {
                         }
                     }
                     .padding(2)
+                }
+                .onChange(of: local.sessionSearchText) { text in
+                    let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !q.isEmpty && ai.sessions.contains(where: { $0.isArchived && sessionMatchesQuery($0, query: q) }) {
+                        local.archiveExpanded = true
+                        ai.showArchivedSessions = true
+                    }
+                }
+                .onChange(of: ai.highlightedSessionId) { id in
+                    guard let id else { return }
+                    sidebarProxy.scrollTo(id)
                 }
                 .onChange(of: ai.activeSessionId) { newId in
                     guard let id = newId else { return }
@@ -148,7 +160,7 @@ extension AIAssistantView {
 
     @ViewBuilder
     func sessionRow(_ session: AIChatSession, index: Int?, pal: ThemePalette, reservePinSlot: Bool) -> some View {
-        let isSelected = ai.activeSessionId == session.id
+        let isSelected = (ai.highlightedSessionId ?? ai.activeSessionId) == session.id
         HStack(spacing: 6) {
             if ai.renamingSessionId == session.id {
                 InlineSessionRenameField(
@@ -232,6 +244,17 @@ extension AIAssistantView {
                 })
                 menu.addItem(.separator())
                 menu.addItem(ActionMenuItem("删除对话", symbol: "trash") {
+                    if !session.messages.isEmpty {
+                        let alert = NSAlert()
+                        alert.messageText = "删除对话"
+                        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let name = title.isEmpty ? "这条对话" : "「\(title)」"
+                        alert.informativeText = "\(name) 删除后无法恢复。"
+                        alert.alertStyle = .warning
+                        alert.addButton(withTitle: "取消")
+                        alert.addButton(withTitle: "删除")
+                        guard alert.runModal() == .alertSecondButtonReturn else { return }
+                    }
                     ai.deleteSession(session.id)
                 })
                 return menu
@@ -256,4 +279,35 @@ extension AIAssistantView {
             .cornerRadius(4)
     }
 
+}
+
+private struct ArchiveHeaderButton: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = ArchiveHeaderNSButton()
+        button.setButtonType(.momentaryChange)
+        button.isBordered = false
+        button.title = ""
+        button.bezelStyle = .shadowlessSquare
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.click)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
+        @objc func click() { action() }
+    }
+}
+
+private final class ArchiveHeaderNSButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

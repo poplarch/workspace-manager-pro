@@ -16,6 +16,7 @@ final class AIAssistantLocalState: ObservableObject {
     @Published var autoScrollEnabled: Bool = false
     @Published var composerHeight: CGFloat = 24
     @Published var sessionSearchText: String = ""
+    @Published var archiveExpanded: Bool = false
     @Published var activeQuestionIndex: Int? = nil
     @Published var hoveredQuestionIndex: Int? = nil
     @Published var hoveredGroupId: String? = nil

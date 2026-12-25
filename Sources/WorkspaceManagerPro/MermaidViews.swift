@@ -221,6 +221,69 @@ final class PassThroughScrollWKWebView: WKWebView {
     }
 }
 
+final class VisibleWebContainer: NSView {
+    var onVisible: (() -> NSView?)?
+    private var mounted = false
+    private var boundsObserver: NSObjectProtocol?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        mountIfVisible()
+        DispatchQueue.main.async { [weak self] in self?.mountIfVisible() }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        boundsObserver.map { NotificationCenter.default.removeObserver($0) }
+        boundsObserver = nil
+        if let clip = ancestorClipView() {
+            clip.postsBoundsChangedNotifications = true
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clip,
+                queue: .main
+            ) { [weak self] _ in
+                self?.mountIfVisible()
+            }
+        }
+        mountIfVisible()
+    }
+
+    override func layout() {
+        super.layout()
+        subviews.first?.frame = bounds
+        mountIfVisible()
+    }
+
+    deinit {
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
+    }
+
+    private func ancestorClipView() -> NSClipView? {
+        if let clip = enclosingScrollView?.contentView { return clip }
+        var view = superview
+        while let current = view {
+            if let clip = current as? NSClipView { return clip }
+            if let scroll = current as? NSScrollView { return scroll.contentView }
+            view = current.superview
+        }
+        return nil
+    }
+
+    private func mountIfVisible() {
+        guard !mounted, bounds.width > 1, bounds.height > 1, let window, let content = window.contentView else { return }
+        let viewRect = convert(bounds, to: nil)
+        let visibleRect = content.convert(content.bounds, to: nil).insetBy(dx: -8, dy: -320)
+        guard viewRect.intersects(visibleRect), let web = onVisible?() else { return }
+        mounted = true
+        web.frame = bounds
+        web.autoresizingMask = [.width, .height]
+        addSubview(web)
+    }
+}
+
 private struct MermaidWebView: NSViewRepresentable {
     let code: String
     let isDark: Bool
@@ -231,24 +294,28 @@ private struct MermaidWebView: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
-        let ucc = WKUserContentController()
-        ucc.add(context.coordinator, name: "mermaidBridge")
-
-        let cfg = WKWebViewConfiguration()
-        cfg.userContentController = ucc
-
-        let webView = PassThroughScrollWKWebView(frame: .zero, configuration: cfg)
-        webView.setValue(false, forKey: "drawsBackground")
-        context.coordinator.webView = webView
-        context.coordinator.scheduleLoad(code: code, isDark: isDark) {
-            loadHTML(into: webView, context: context)
+    func makeNSView(context: Context) -> VisibleWebContainer {
+        let host = VisibleWebContainer()
+        host.onVisible = {
+            guard context.coordinator.webView == nil else { return nil }
+            let ucc = WKUserContentController()
+            ucc.add(context.coordinator, name: "mermaidBridge")
+            let cfg = WKWebViewConfiguration()
+            cfg.userContentController = ucc
+            let webView = PassThroughScrollWKWebView(frame: .zero, configuration: cfg)
+            webView.setValue(false, forKey: "drawsBackground")
+            context.coordinator.webView = webView
+            context.coordinator.scheduleLoad(code: context.coordinator.parent.code, isDark: context.coordinator.parent.isDark) {
+                context.coordinator.parent.loadHTML(into: webView, context: context)
+            }
+            return webView
         }
-        return webView
+        return host
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ host: VisibleWebContainer, context: Context) {
         context.coordinator.parent = self
+        guard let webView = context.coordinator.webView else { return }
         if context.coordinator.lastCode != code || context.coordinator.lastIsDark != isDark {
             context.coordinator.scheduleLoad(code: code, isDark: isDark) {
                 loadHTML(into: webView, context: context)

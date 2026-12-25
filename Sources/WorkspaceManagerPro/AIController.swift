@@ -56,6 +56,9 @@ final class AIController: ObservableObject, @unchecked Sendable {
     @Published var renamingSessionId: UUID? = nil
     @Published var renamingSessionTitle: String = ""
     @Published var showArchivedSessions: Bool = false
+    @Published var highlightedSessionId: UUID?
+    private var arrowCommit: DispatchWorkItem?
+    private var lastArrowNudge: TimeInterval = 0
 
     // Quick Chat Floating Panel state
     @Published var quickPrompt: String = ""
@@ -540,9 +543,13 @@ final class AIController: ObservableObject, @unchecked Sendable {
             commitRenameSession()
         }
         guard !isStreaming else { return }
+        arrowCommit?.cancel()
+        arrowCommit = nil
+        if highlightedSessionId != nil { highlightedSessionId = nil }
         followUpTask?.cancel()
         followUpTask = nil
-        let suggestions = sessions.first(where: { $0.id == id })?.followUpSuggestions ?? []
+        let target = sessions.first(where: { $0.id == id })
+        let suggestions = target?.followUpSuggestions ?? []
         let changesSession = activeSessionId != id
         let changesError = errorMessage != nil
         let changesFollow = isGeneratingFollowUps || followUpSuggestions != suggestions
@@ -578,10 +585,27 @@ final class AIController: ObservableObject, @unchecked Sendable {
     func selectAdjacentSession(delta: Int) {
         let list = adjacentNavigableSessions
         guard !list.isEmpty else { return }
-        let currentIdx = list.firstIndex(where: { $0.id == activeSessionId }) ?? 0
+        let base = highlightedSessionId ?? activeSessionId
+        let currentIdx = list.firstIndex(where: { $0.id == base }) ?? 0
         let nextIdx = max(0, min(list.count - 1, currentIdx + delta))
-        if nextIdx != currentIdx || activeSessionId != list[nextIdx].id {
-            selectSession(list[nextIdx].id)
+        let nextId = list[nextIdx].id
+        guard nextId != base else { return }
+        highlightedSessionId = nextId
+        arrowCommit?.cancel()
+        let now = Date().timeIntervalSince1970
+        let rapid = now - lastArrowNudge < 0.22
+        lastArrowNudge = now
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let id = self.highlightedSessionId ?? nextId
+            self.highlightedSessionId = nil
+            self.selectSession(id)
+        }
+        arrowCommit = work
+        if rapid {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        } else {
+            work.perform()
         }
     }
 

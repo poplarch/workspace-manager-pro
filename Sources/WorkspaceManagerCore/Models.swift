@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.0"
+public let APP_VERSION = "1.2.1"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,16 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.1",
+        date: "2026-12-25",
+        items: [
+            "已归档会话点一下展开，再点一下收起。搜索到已归档会话时仍会自动展开。",
+            "按住上下方向键切换会话时，侧栏高亮跟着走，停住后再绘制最后一条对话。单独按一下或用鼠标点击仍然马上打开。",
+            "公式和 Mermaid 图进入可见区域后再加载。修复因此导致的会话内 Mermaid 图表空白。",
+            "删除已有消息的会话前会确认，默认按钮是取消。没有消息的空会话仍直接删除。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.0",
         date: "2026-12-25",

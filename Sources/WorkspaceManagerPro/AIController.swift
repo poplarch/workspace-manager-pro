@@ -5,24 +5,12 @@ import WorkspaceManagerCore
 
 final class AIController: ObservableObject, @unchecked Sendable {
     let store: AISessionStore
-    let objectWillChange = ObservableObjectPublisher()
-    private var selectionBatchDepth = 0
-
-    private func noteSelectionChange() {
-        guard selectionBatchDepth == 0 else { return }
-        objectWillChange.send()
-    }
 
     @Published var config: AIConfig
     @Published var apiKey: String
     @Published var grokAPIKey: String
     @Published var sessions: [AIChatSession] = []
-    var activeSessionId: UUID? {
-        willSet {
-            guard newValue != activeSessionId else { return }
-            noteSelectionChange()
-        }
-    }
+    @Published var activeSessionId: UUID?
     @Published var availableModels: [AIModelOption] = []
     @Published var grokModelIDs: [String] = []
     @Published var grokSignedIn: Bool = false
@@ -32,27 +20,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
 
     @Published var composerText: String = ""
     @Published var isStreaming: Bool = false
-    var errorMessage: String? = nil {
-        willSet {
-            guard newValue != errorMessage else { return }
-            noteSelectionChange()
-        }
-    }
+    @Published var errorMessage: String? = nil
     @Published var handoffStatus: String = ""
     @Published var handoffNotice: String = ""
     private var handoffNoticeToken: UUID?
-    var followUpSuggestions: [String] = [] {
-        willSet {
-            guard newValue != followUpSuggestions else { return }
-            noteSelectionChange()
-        }
-    }
-    var isGeneratingFollowUps: Bool = false {
-        willSet {
-            guard newValue != isGeneratingFollowUps else { return }
-            noteSelectionChange()
-        }
-    }
+    @Published var followUpSuggestions: [String] = []
+    @Published var isGeneratingFollowUps: Bool = false
     @Published var renamingSessionId: UUID? = nil
     @Published var renamingSessionTitle: String = ""
     @Published var showArchivedSessions: Bool = false
@@ -73,9 +46,41 @@ final class AIController: ObservableObject, @unchecked Sendable {
     private var appSecrets = AppSecrets()
     private let secretBundle: KeychainGeminiSecretStore
     private var grokLoginTask: Task<Void, Never>?
-    private var streamGeneration = 0
+    private var sessionStreams: [UUID: SessionStream] = [:]
+    private var nextStreamGeneration = 0
     private var quickGeneration = 0
-    private var streamTask: Task<Void, Never>?
+
+    private struct SessionStream {
+        var generation: Int
+        var task: Task<Void, Never>?
+    }
+
+    private func sessionIsStreaming(_ id: UUID?) -> Bool {
+        guard let id else { return false }
+        return sessionStreams[id] != nil
+    }
+
+    private func refreshStreamingFlag() {
+        let streaming = sessionIsStreaming(activeSessionId)
+        if isStreaming != streaming {
+            isStreaming = streaming
+        }
+    }
+
+    private func endStream(sessionId: UUID, generation: Int) {
+        guard sessionStreams[sessionId]?.generation == generation else { return }
+        sessionStreams[sessionId] = nil
+        refreshStreamingFlag()
+    }
+
+    private func cancelStream(sessionId: UUID) {
+        guard var live = sessionStreams[sessionId] else { return }
+        live.generation += 1
+        sessionStreams[sessionId] = live
+        live.task?.cancel()
+        sessionStreams[sessionId] = nil
+        refreshStreamingFlag()
+    }
     private var quickTask: Task<Void, Never>?
     private var followUpTask: Task<Void, Never>?
     private var quickFollowUpTask: Task<Void, Never>?
@@ -323,7 +328,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     func handoffCurrentSession(to provider: AIProvider, modelId: String) {
-        guard !isStreaming, handoffStatus.isEmpty, let idx = activeSessionIndex else { return }
+        guard handoffStatus.isEmpty, let idx = activeSessionIndex, !sessionIsStreaming(sessions[idx].id) else { return }
         let source = sessions[idx]
         let prior = ConversationHandoff.outboundMessages(
             messages: source.messages,
@@ -531,10 +536,14 @@ final class AIController: ObservableObject, @unchecked Sendable {
         )
         sessions.insert(session, at: 0)
         sortSessions()
+        stashComposerDraft()
         activeSessionId = session.id
+        composerText = ""
         errorMessage = nil
         clearMainFollowUps()
         store.saveSession(session)
+        composerText = ""
+        refreshStreamingFlag()
         return session
     }
 
@@ -542,25 +551,33 @@ final class AIController: ObservableObject, @unchecked Sendable {
         if renamingSessionId != nil && renamingSessionId != id {
             commitRenameSession()
         }
-        guard !isStreaming else { return }
+        followUpTask?.cancel()
+        followUpTask = nil
         arrowCommit?.cancel()
         arrowCommit = nil
         if highlightedSessionId != nil { highlightedSessionId = nil }
-        followUpTask?.cancel()
-        followUpTask = nil
         let target = sessions.first(where: { $0.id == id })
         let suggestions = target?.followUpSuggestions ?? []
         let changesSession = activeSessionId != id
         let changesError = errorMessage != nil
         let changesFollow = isGeneratingFollowUps || followUpSuggestions != suggestions
         guard changesSession || changesError || changesFollow else { return }
-        selectionBatchDepth += 1
-        objectWillChange.send()
+        if changesSession { stashComposerDraft() }
         if changesSession { activeSessionId = id }
         if changesError { errorMessage = nil }
         if isGeneratingFollowUps { isGeneratingFollowUps = false }
         if followUpSuggestions != suggestions { followUpSuggestions = suggestions }
-        selectionBatchDepth -= 1
+        if changesSession {
+            composerText = sessions.first(where: { $0.id == id })?.draftText ?? ""
+        }
+        refreshStreamingFlag()
+    }
+
+    private func stashComposerDraft() {
+        guard let idx = activeSessionIndex else { return }
+        if sessions[idx].draftText != composerText {
+            sessions[idx].draftText = composerText
+        }
     }
 
     var navigableSessions: [AIChatSession] {
@@ -655,6 +672,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
             } else {
                 _ = createNewSession()
             }
+            refreshStreamingFlag()
         }
     }
 
@@ -678,9 +696,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         if renamingSessionId == id {
             renamingSessionId = nil
         }
-        if activeSessionId == id && isStreaming {
-            stopStreaming()
-        }
+        cancelStream(sessionId: id)
         sessions.removeAll { $0.id == id }
         store.deleteSession(id: id)
         if activeSessionId == id {
@@ -689,6 +705,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
             } else {
                 _ = createNewSession()
             }
+            refreshStreamingFlag()
         }
     }
 
@@ -731,14 +748,14 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     func deleteMessage(_ messageId: UUID) {
-        guard !isStreaming, let idx = activeSessionIndex else { return }
+        guard let idx = activeSessionIndex, !sessionIsStreaming(sessions[idx].id) else { return }
         sessions[idx].messages.removeAll { $0.id == messageId }
         sessions[idx].updatedAt = Date().timeIntervalSince1970
         store.saveSession(sessions[idx])
     }
 
     func regenerateLastResponse() {
-        guard !isStreaming, let idx = activeSessionIndex else { return }
+        guard let idx = activeSessionIndex, !sessionIsStreaming(sessions[idx].id) else { return }
         if let last = sessions[idx].messages.last, last.role == .assistant {
             sessions[idx].messages.removeLast()
         }
@@ -753,16 +770,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     func sendCurrentMessage(overrideText: String? = nil) {
-        guard !isStreaming, handoffStatus.isEmpty else { return }
+        guard handoffStatus.isEmpty, let idx = activeSessionIndex, !sessionIsStreaming(sessions[idx].id) else { return }
         let raw = (overrideText ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let idx = activeSessionIndex else { return }
         let attachments = sessions[idx].pendingAttachments
         guard !raw.isEmpty || !attachments.isEmpty else { return }
 
         let promptText = raw.isEmpty ? "请帮我分析上述文件内容，总结核心要点。" : raw
-        if overrideText == nil {
-            composerText = ""
-        }
         errorMessage = nil
         clearMainFollowUps(persistToActiveSession: true)
 
@@ -773,19 +786,26 @@ final class AIController: ObservableObject, @unchecked Sendable {
 
         let userMsg = AIMessage(role: .user, content: promptText, attachments: attachments)
         let assistantMsg = AIMessage(role: .assistant, content: "", thinking: "", modelId: modelId)
-        sessions[idx].messages.append(userMsg)
-        sessions[idx].messages.append(assistantMsg)
-        sessions[idx].pendingAttachments.removeAll()
-
-        if sessions[idx].title == "新对话" {
+        var session = sessions[idx]
+        session.messages.append(userMsg)
+        session.messages.append(assistantMsg)
+        session.pendingAttachments.removeAll()
+        if overrideText == nil {
+            session.draftText = ""
+        }
+        if session.title == "新对话" {
             if let first = attachments.first {
-                sessions[idx].title = attachments.count == 1 ? "分析：\(first.name)" : "分析：\(first.name) 等 \(attachments.count) 项"
+                session.title = attachments.count == 1 ? "分析：\(first.name)" : "分析：\(first.name) 等 \(attachments.count) 项"
             } else {
-                sessions[idx].title = String(promptText.prefix(20))
+                session.title = String(promptText.prefix(20))
             }
         }
-        sessions[idx].updatedAt = Date().timeIntervalSince1970
-        store.saveSession(sessions[idx])
+        session.updatedAt = Date().timeIntervalSince1970
+        sessions[idx] = session
+        if overrideText == nil {
+            composerText = ""
+        }
+        store.saveSession(session)
 
         let sessionId = sessions[idx].id
         let historyToSend = ConversationHandoff.outboundMessages(
@@ -794,12 +814,10 @@ final class AIController: ObservableObject, @unchecked Sendable {
             coveredCount: sessions[idx].handoffMessageCount
         )
         let startTime = Date()
-        streamGeneration += 1
-        let generation = streamGeneration
+        nextStreamGeneration += 1
+        let generation = nextStreamGeneration
         let assistantId = assistantMsg.id
-        isStreaming = true
-
-        streamTask = Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self = self else { return }
             do {
                 try await self.openProviderStream(
@@ -810,11 +828,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
                 ) { thoughtDelta, textDelta, totalTokens, sourcesChunk in
                     DispatchQueue.main.async {
                         guard let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+                        let currentGeneration = self.sessionStreams[sessionId]?.generation ?? -1
                         guard StreamTranscript.applyDelta(
                             messages: &self.sessions[sIdx].messages,
                             assistantId: assistantId,
                             generation: generation,
-                            currentGeneration: self.streamGeneration,
+                            currentGeneration: currentGeneration,
                             thoughtDelta: thoughtDelta,
                             textDelta: textDelta
                         ), let mIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantId }) else { return }
@@ -833,9 +852,8 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     self.sessions[sIdx].updatedAt = Date().timeIntervalSince1970
                     self.store.saveSession(self.sessions[sIdx])
                     let replyText = self.sessions[sIdx].messages[mIdx].content
-                    guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.streamGeneration) else { return }
-                    self.isStreaming = false
-                    self.streamTask = nil
+                    guard self.sessionStreams[sessionId]?.generation == generation else { return }
+                    self.endStream(sessionId: sessionId, generation: generation)
                     if chatProvider == .gemini || chatProvider == .grok,
                        self.config.autoFollowUpEnabled && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.triggerMainFollowUps(sessionId: sessionId, provider: chatProvider, modelId: modelId, userPrompt: promptText, assistantReply: replyText)
@@ -847,34 +865,32 @@ final class AIController: ObservableObject, @unchecked Sendable {
                        StreamTranscript.settle(messages: &self.sessions[sIdx].messages, assistantId: assistantId) {
                         self.store.saveSession(self.sessions[sIdx])
                     }
-                    guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.streamGeneration) else { return }
-                    self.isStreaming = false
-                    self.streamTask = nil
+                    self.endStream(sessionId: sessionId, generation: generation)
                 }
             } catch {
                 await MainActor.run {
                     if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) {
-                        self.errorMessage = error.localizedDescription
+                        if self.activeSessionId == sessionId {
+                            self.errorMessage = error.localizedDescription
+                        }
                         if StreamTranscript.settle(messages: &self.sessions[sIdx].messages, assistantId: assistantId) {
                             self.store.saveSession(self.sessions[sIdx])
                         }
                     }
-                    guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.streamGeneration) else { return }
-                    self.isStreaming = false
-                    self.streamTask = nil
+                    self.endStream(sessionId: sessionId, generation: generation)
                 }
             }
         }
+        sessionStreams[sessionId] = SessionStream(generation: generation, task: task)
+        refreshStreamingFlag()
     }
 
     func stopStreaming() {
-        streamGeneration += 1
-        streamTask?.cancel()
-        isStreaming = false
+        guard let id = activeSessionId else { return }
+        cancelStream(sessionId: id)
     }
 
     // MARK: - Quick Chat (Alfred Replacement)
-
     func appendQuickAttachments(_ rawPaths: [String]) {
         var existing = Set(quickAttachments.map { $0.path })
         for raw in rawPaths {
@@ -1146,22 +1162,29 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     private func triggerMainFollowUps(sessionId: UUID, provider: AIProvider, modelId: String, userPrompt: String, assistantReply: String) {
-        clearMainFollowUps()
-        isGeneratingFollowUps = true
-        followUpTask = Task { [weak self] in
+        if activeSessionId == sessionId {
+            clearMainFollowUps()
+            isGeneratingFollowUps = true
+        }
+        let task = Task { [weak self] in
             guard let self = self else { return }
             let questions = await self.followUpQuestions(provider: provider, modelId: modelId, userPrompt: userPrompt, assistantReply: assistantReply)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                self.isGeneratingFollowUps = false
+                if self.activeSessionId == sessionId {
+                    self.isGeneratingFollowUps = false
+                }
                 if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) {
                     self.sessions[sIdx].followUpSuggestions = questions
                     self.store.saveSession(self.sessions[sIdx])
                 }
-                if self.activeSessionId == sessionId && !self.isStreaming {
+                if self.activeSessionId == sessionId && !self.sessionIsStreaming(sessionId) {
                     self.followUpSuggestions = questions
                 }
             }
+        }
+        if activeSessionId == sessionId {
+            followUpTask = task
         }
     }
 
@@ -1240,12 +1263,15 @@ final class AIController: ObservableObject, @unchecked Sendable {
         session.updatedAt = Date().timeIntervalSince1970
         sessions.insert(session, at: 0)
         sortSessions()
+        stashComposerDraft()
         activeSessionId = session.id
+        composerText = ""
         store.saveSession(session)
         quickMessages.removeAll()
         quickAttachments.removeAll()
         quickError = nil
         clearQuickFollowUps()
+        refreshStreamingFlag()
     }
 
     private func deduplicatedAttachments(from rawPaths: [String]) -> [AIAttachment] {

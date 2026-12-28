@@ -470,6 +470,7 @@ struct AIAssistantView: View {
                         }
                     }
                 }
+                .id(ai.activeSessionId)
                 .onAppear {
                     local.lastRenderedSessionId = ai.activeSessionId
                     local.lastMessageCount = session?.messages.count ?? 0
@@ -482,6 +483,10 @@ struct AIAssistantView: View {
                     if local.hoveredQuestionIndex != nil { local.hoveredQuestionIndex = nil }
                     if local.hoveredGroupId != nil { local.hoveredGroupId = nil }
                     if local.showJumpControls { local.showJumpControls = false }
+                    if ai.activeSession?.messages.isEmpty ?? true {
+                        local.pendingBottomAnchorSessionId = nil
+                        pinChatScroll(to: 0)
+                    }
                     restoreOrScrollToBottom(sessionId: newId, proxy: proxy)
                 }
                 .onChange(of: session?.messages.last?.content) { _ in
@@ -494,11 +499,19 @@ struct AIAssistantView: View {
                     let oldCount = local.lastMessageCount
                     local.lastMessageCount = count
                     if local.lastRenderedSessionId == ai.activeSessionId, count > oldCount {
-                        local.autoScrollEnabled = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            guard let userMsgId = ai.activeSession?.messages.last(where: { $0.role == .user })?.id else { return }
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                proxy.scrollTo(userMsgId, anchor: .top)
+                        if oldCount == 0 {
+                            local.pendingBottomAnchorSessionId = nil
+                            pinChatScroll(to: 0)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                pinChatScroll(to: 0)
+                            }
+                        } else {
+                            local.autoScrollEnabled = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                guard let userMsgId = ai.activeSession?.messages.last(where: { $0.role == .user })?.id else { return }
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo(userMsgId, anchor: .top)
+                                }
                             }
                         }
                     }
@@ -522,6 +535,16 @@ struct AIAssistantView: View {
         .onDrop(of: [UTType.fileURL], isTargeted: $local.isDropTargeted) { providers in
             handleFileDrop(providers: providers)
             return true
+        }
+    }
+
+    private func pinChatScroll(to y: CGFloat) {
+        DispatchQueue.main.async {
+            guard let sv = local.activeScrollView, let doc = sv.documentView else { return }
+            let maxY = max(0, doc.bounds.height - sv.contentView.bounds.height)
+            let target = min(max(0, y), maxY)
+            sv.contentView.scroll(to: NSPoint(x: 0, y: target))
+            sv.reflectScrolledClipView(sv.contentView)
         }
     }
 

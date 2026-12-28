@@ -194,6 +194,8 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
     public var messages: [AIMessage]
     public var pendingAttachments: [AIAttachment]
     public var followUpSuggestions: [String]
+    /// Text the user typed in this session but has not sent.
+    public var draftText: String
     /// Replaces the first `handoffMessageCount` messages when the next provider request is built.
     public var handoffSummary: String
     public var handoffMessageCount: Int
@@ -211,6 +213,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         messages: [AIMessage] = [],
         pendingAttachments: [AIAttachment] = [],
         followUpSuggestions: [String] = [],
+        draftText: String = "",
         handoffSummary: String = "",
         handoffMessageCount: Int = 0
     ) {
@@ -226,6 +229,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         self.messages = messages
         self.pendingAttachments = pendingAttachments
         self.followUpSuggestions = followUpSuggestions
+        self.draftText = draftText
         self.handoffSummary = handoffSummary
         self.handoffMessageCount = handoffMessageCount
     }
@@ -244,6 +248,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         messages = try c.decodeIfPresent([AIMessage].self, forKey: .messages) ?? []
         pendingAttachments = try c.decodeIfPresent([AIAttachment].self, forKey: .pendingAttachments) ?? []
         followUpSuggestions = try c.decodeIfPresent([String].self, forKey: .followUpSuggestions) ?? []
+        draftText = try c.decodeIfPresent(String.self, forKey: .draftText) ?? ""
         handoffSummary = try c.decodeIfPresent(String.self, forKey: .handoffSummary) ?? ""
         handoffMessageCount = try c.decodeIfPresent(Int.self, forKey: .handoffMessageCount) ?? 0
     }

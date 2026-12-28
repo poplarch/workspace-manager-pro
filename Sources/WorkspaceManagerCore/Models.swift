@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.1"
+public let APP_VERSION = "1.2.2"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,15 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.2",
+        date: "2026-12-28",
+        items: [
+            "修复 AI 助手发出消息后界面未即时刷新、需等待生成结束后才显示问题和回复的 BUG（恢复编译器自动合成 objectWillChange 与全部 @Published 通知链路）。",
+            "支持按会话隔离流式任务与输入草稿：生成期间可自由切换其他会话，未发送草稿按会话自动保留并在切回时恢复。",
+            "优化新会话首次发送消息与空会话切换时的滚动定位，确保问题与回复立即置顶可见。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.1",
         date: "2026-12-25",

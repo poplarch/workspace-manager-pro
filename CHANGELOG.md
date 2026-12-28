@@ -1,5 +1,9 @@
 # 更新日志 (Changelog)
 
+## v1.2.4 (2026-12-28)
+
+- **行内代码选区高亮优化**：将 AI 助手 Markdown 行内代码（`` `code` ``）的背景色由不透明纯色调整为半透明底色，拖选复制包含行内代码的段落时系统蓝色选区高亮可完整透出。
+
 ## v1.2.3 (2026-12-28)
 
 - **Mermaid 与公式渲染修复**：修复 Quick Chat 及较长会话中，页面滚动到 Mermaid 流程图或 KaTeX 公式区域时因滚动监听未能及时挂载而导致的图表空白问题（在 `VisibleWebContainer` 的 `viewDidMoveToWindow` 与 `layout` 阶段补齐 `NSClipView` 监听并自动释放）。

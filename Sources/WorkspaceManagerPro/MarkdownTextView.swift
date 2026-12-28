@@ -573,7 +573,7 @@ struct MarkdownTextView: View {
                     var codeSeg = AttributedString(String(raw[afterOpen..<closeIdx]))
                     codeSeg.font = .system(size: max(11, size - 1), design: .monospaced)
                     codeSeg.foregroundColor = Color(hex: palette.accentText)
-                    codeSeg.backgroundColor = Color(hex: palette.bgCard)
+                    codeSeg.backgroundColor = Color(hex: palette.text).opacity(palette.isDark ? 0.14 : 0.06)
                     result.append(codeSeg)
                     idx = raw.index(after: closeIdx)
                     continue

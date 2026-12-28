@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.3"
+public let APP_VERSION = "1.2.4"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,13 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.4",
+        date: "2026-12-28",
+        items: [
+            "优化 AI 助手 Markdown 行内代码选区高亮：将行内代码底色改为半透明，拖选复制时系统蓝色高亮可自然透出，不再被纯色背景遮挡。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.3",
         date: "2026-12-28",

@@ -1,5 +1,9 @@
 # 更新日志 (Changelog)
 
+## v1.2.3 (2026-12-28)
+
+- **Mermaid 与公式渲染修复**：修复 Quick Chat 及较长会话中，页面滚动到 Mermaid 流程图或 KaTeX 公式区域时因滚动监听未能及时挂载而导致的图表空白问题（在 `VisibleWebContainer` 的 `viewDidMoveToWindow` 与 `layout` 阶段补齐 `NSClipView` 监听并自动释放）。
+
 ## v1.2.2 (2026-12-28)
 
 - **AI 助手即时刷新修复**：修复新建或已有会话发出消息后界面未即时刷新、需等待生成结束才显示问题与回复的 BUG（移除手动 `objectWillChange` 并恢复 `@Published` 通知链路）。

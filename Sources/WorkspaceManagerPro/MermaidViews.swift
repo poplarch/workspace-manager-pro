@@ -225,39 +225,61 @@ final class VisibleWebContainer: NSView {
     var onVisible: (() -> NSView?)?
     private var mounted = false
     private var boundsObserver: NSObjectProtocol?
+    private weak var observedClipView: NSClipView?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        attachBoundsObserverIfNeeded()
         mountIfVisible()
-        DispatchQueue.main.async { [weak self] in self?.mountIfVisible() }
+        DispatchQueue.main.async { [weak self] in
+            self?.attachBoundsObserverIfNeeded()
+            self?.mountIfVisible()
+        }
     }
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        boundsObserver.map { NotificationCenter.default.removeObserver($0) }
-        boundsObserver = nil
-        if let clip = ancestorClipView() {
-            clip.postsBoundsChangedNotifications = true
-            boundsObserver = NotificationCenter.default.addObserver(
-                forName: NSView.boundsDidChangeNotification,
-                object: clip,
-                queue: .main
-            ) { [weak self] _ in
-                self?.mountIfVisible()
-            }
+        if superview == nil {
+            detachBoundsObserver()
+        } else {
+            attachBoundsObserverIfNeeded()
+            mountIfVisible()
         }
-        mountIfVisible()
     }
 
     override func layout() {
         super.layout()
         subviews.first?.frame = bounds
-        mountIfVisible()
+        if !mounted {
+            attachBoundsObserverIfNeeded()
+            mountIfVisible()
+        }
     }
 
     deinit {
+        detachBoundsObserver()
+    }
+
+    private func detachBoundsObserver() {
         if let boundsObserver {
             NotificationCenter.default.removeObserver(boundsObserver)
+            self.boundsObserver = nil
+        }
+        observedClipView = nil
+    }
+
+    private func attachBoundsObserverIfNeeded() {
+        guard !mounted, let clip = ancestorClipView() else { return }
+        if observedClipView === clip, boundsObserver != nil { return }
+        detachBoundsObserver()
+        clip.postsBoundsChangedNotifications = true
+        observedClipView = clip
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: clip,
+            queue: .main
+        ) { [weak self] _ in
+            self?.mountIfVisible()
         }
     }
 
@@ -278,6 +300,7 @@ final class VisibleWebContainer: NSView {
         let visibleRect = content.convert(content.bounds, to: nil).insetBy(dx: -8, dy: -320)
         guard viewRect.intersects(visibleRect), let web = onVisible?() else { return }
         mounted = true
+        detachBoundsObserver()
         web.frame = bounds
         web.autoresizingMask = [.width, .height]
         addSubview(web)

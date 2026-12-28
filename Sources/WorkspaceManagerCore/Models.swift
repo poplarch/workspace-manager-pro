@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.2"
+public let APP_VERSION = "1.2.3"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,13 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.3",
+        date: "2026-12-28",
+        items: [
+            "修复 Quick Chat 与长会话中滚动到 Mermaid 流程图或 KaTeX 公式位置时仍显示空白的问题（在窗口挂载与布局阶段补齐滚动容器 bounds 监听，确保进入可见区域后立即渲染）。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.2",
         date: "2026-12-28",

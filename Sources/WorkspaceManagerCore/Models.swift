@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.6"
+public let APP_VERSION = "1.2.7"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,14 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.7",
+        date: "2026-12-29",
+        items: [
+            "最近历史分类切换性能优化：将多次重叠 Spotlight 扫描合并为单次扫描分桶并缓存各分类结果，点击「文档 / 媒体 / 代码 / 全部」胶囊可即时切换无等待，整体刷新耗时显著降低。",
+            "同步优化备注编辑时的分类缓存更新及胶囊整块点击热区。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.6",
         date: "2026-12-29",

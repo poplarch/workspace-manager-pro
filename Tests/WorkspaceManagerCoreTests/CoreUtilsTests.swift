@@ -80,8 +80,8 @@ enum CoreUtilsTests {
         print("  [PASS] theme_schedule")
 
         // 4. Version & History workspace name suggester
-        expectEqual(APP_VERSION, "1.2.6", "APP_VERSION is 1.2.6")
-        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.2.6", "Latest changelog is 1.2.6")
+        expectEqual(APP_VERSION, "1.2.7", "APP_VERSION is 1.2.7")
+        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.2.7", "Latest changelog is 1.2.7")
         let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
         let df = DateFormatter()
         df.dateFormat = "MMdd"
@@ -379,6 +379,28 @@ enum CoreUtilsTests {
             lastUsedTime: { _ in nil }
         )
         expectEqual(docFiltered.map(\.path), ["/work/a.pdf", "/work/b.docx"], "category filters before counting toward maxScan")
+
+        let allBuckets = RecentHistoryService.assembleAllCategories(
+            spotlightLines: ["/work/a.java", "/work/b.yaml", "/work/c.pdf", "/work/d.png", "/work/e.docx", "/work/f.mp4"],
+            maxScan: 2,
+            isFile: { _ in true },
+            modificationTime: { path in
+                switch path {
+                case "/work/a.java": return 60
+                case "/work/b.yaml": return 50
+                case "/work/c.pdf": return 40
+                case "/work/d.png": return 30
+                case "/work/e.docx": return 20
+                case "/work/f.mp4": return 10
+                default: return 0
+                }
+            },
+            lastUsedTime: { _ in nil }
+        )
+        expectEqual(allBuckets[.documents]?.map(\.path), ["/work/c.pdf", "/work/e.docx"], "documents bucket holds top docs")
+        expectEqual(allBuckets[.media]?.map(\.path), ["/work/d.png", "/work/f.mp4"], "media bucket holds top media")
+        expectEqual(allBuckets[.code]?.map(\.path), ["/work/a.java", "/work/b.yaml"], "code bucket holds top code/config")
+        expectEqual(allBuckets[.all]?.map(\.path), ["/work/a.java", "/work/b.yaml"], "all bucket holds overall top items")
 
         let sleeper = Process()
         sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")

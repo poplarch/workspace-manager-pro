@@ -14,6 +14,21 @@ extension AppState {
     func saveNotes(for paths: [String], note: String) {
         repo.setNotes(paths: paths, note: note)
         loadCurrentWorkspaceFiles()
+        let pathSet = Set(paths)
+        for category in HistoryFileCategory.allCases {
+            guard var list = historyEntriesByCategory[category] else { continue }
+            var changed = false
+            for idx in list.indices where pathSet.contains(list[idx].path) {
+                list[idx].updateNote(note)
+                changed = true
+            }
+            if changed {
+                historyEntriesByCategory[category] = list
+            }
+        }
+        for idx in historyEntries.indices where pathSet.contains(historyEntries[idx].path) {
+            historyEntries[idx].updateNote(note)
+        }
         filterHistory()
         statusMessage = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "已清除备注" : "已保存备注"
     }
@@ -93,7 +108,14 @@ extension AppState {
         guard historyCategory != category else { return }
         historyCategory = category
         UserDefaults.standard.set(category.rawValue, forKey: "WorkspaceManagerPro.historyCategory")
-        refreshHistoryTab(silent: true)
+        if let cached = historyEntriesByCategory[category] {
+            historyEntries = cached
+            filterHistory()
+            return
+        }
+        if !historyScanInFlight {
+            refreshHistoryTab(silent: true)
+        }
     }
 
     func refreshHistoryTab(silent: Bool = false) {
@@ -101,19 +123,34 @@ extension AppState {
         let generation = historyScanGeneration
         historyScanInFlight = true
         let maxScan = max(10, repo.config.maxScanFiles)
-        let category = historyCategory
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let items = RecentHistoryService.scanRecentItems(maxScan: maxScan, category: category)
+            let itemBuckets = RecentHistoryService.scanAllCategories(maxScan: maxScan)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard HistoryScanGeneration.shouldPublish(scan: generation, current: self.historyScanGeneration) else { return }
                 self.historyScanInFlight = false
-                self.historyEntries = items.map {
-                    FileEntry.fromPath($0.path, note: self.repo.getNote(for: $0.path), displayTimeOverride: $0.activityAt)
+                var entryByPath: [String: FileEntry] = [:]
+                var entryBuckets: [HistoryFileCategory: [FileEntry]] = [:]
+                for category in HistoryFileCategory.allCases {
+                    let items = itemBuckets[category] ?? []
+                    entryBuckets[category] = items.map { item in
+                        if let existing = entryByPath[item.path] {
+                            return existing
+                        }
+                        let built = FileEntry.fromPath(
+                            item.path,
+                            note: self.repo.getNote(for: item.path),
+                            displayTimeOverride: item.activityAt
+                        )
+                        entryByPath[item.path] = built
+                        return built
+                    }
                 }
+                self.historyEntriesByCategory = entryBuckets
+                self.historyEntries = entryBuckets[self.historyCategory] ?? []
                 self.filterHistory()
                 if !silent {
-                    self.statusMessage = "已刷新最近历史（\(category.displayName) · \(self.historyEntries.count) 项）"
+                    self.statusMessage = "已刷新最近历史（\(self.historyCategory.displayName) · \(self.historyEntries.count) 项）"
                 }
             }
         }

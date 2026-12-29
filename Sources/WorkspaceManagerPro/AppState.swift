@@ -52,6 +52,7 @@ final class AppState: ObservableObject {
         let raw = UserDefaults.standard.string(forKey: "WorkspaceManagerPro.historyCategory") ?? ""
         return HistoryFileCategory(rawValue: raw) ?? .documents
     }()
+    var historyEntriesByCategory: [HistoryFileCategory: [FileEntry]] = [:]
 
     @Published var wsSidebarVisible: Bool = true
     @Published var histSidebarVisible: Bool = false

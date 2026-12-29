@@ -183,6 +183,144 @@ public enum RecentHistoryService {
         return best.sorted { $0.activityAt > $1.activityAt }
     }
 
+    /// Scans the full 365-day window once and buckets the top `maxScan` items for every category in parallel,
+    /// avoiding repeated overlapping `mdfind` launches when switching category pills.
+    public static func scanAllCategories(maxScan: Int = 40) -> [HistoryFileCategory: [RecentFileItem]] {
+        guard maxScan > 0 else {
+            return Dictionary(uniqueKeysWithValues: HistoryFileCategory.allCases.map { ($0, []) })
+        }
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        var buckets: [HistoryFileCategory: [RecentFileItem]] = Dictionary(
+            uniqueKeysWithValues: HistoryFileCategory.allCases.map { ($0, []) }
+        )
+        var seen = Set<String>()
+        let maxWindow = fallbackWindows.last ?? (365, 365)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+        process.arguments = [
+            "-onlyin", home,
+            "(kMDItemLastUsedDate >= $time.today(-\(maxWindow.lastUsedDays)) || kMDItemFSContentChangeDate >= $time.today(-\(maxWindow.modifiedDays))) && kMDItemContentTypeTree == 'public.content'"
+        ]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        let handle = pipe.fileHandleForReading
+        let buffer = SpotlightBuffer()
+        handle.readabilityHandler = { source in
+            let data = source.availableData
+            if data.isEmpty {
+                buffer.markEnded()
+                source.readabilityHandler = nil
+            } else {
+                buffer.append(data)
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            handle.readabilityHandler = nil
+            return buckets
+        }
+
+        var remainder = Data()
+        let deadline = Date().addingTimeInterval(spotlightTimeout)
+        while Date() < deadline {
+            let (chunk, ended) = buffer.pull()
+            if !chunk.isEmpty {
+                remainder.append(chunk)
+                consumeAllCategories(&remainder, into: &buckets, seen: &seen, maxScan: maxScan, fm: fm)
+            }
+            if ended { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if process.isRunning {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        handle.readabilityHandler = nil
+        let (tail, _) = buffer.pull()
+        if !tail.isEmpty {
+            remainder.append(tail)
+        }
+        if !remainder.isEmpty {
+            remainder.append(0x0A)
+            consumeAllCategories(&remainder, into: &buckets, seen: &seen, maxScan: maxScan, fm: fm)
+        }
+        for category in HistoryFileCategory.allCases {
+            buckets[category]?.sort { $0.activityAt > $1.activityAt }
+        }
+        return buckets
+    }
+
+    public static func assembleAllCategories(
+        spotlightLines: [String],
+        maxScan: Int,
+        isFile: (String) -> Bool,
+        modificationTime: (String) -> TimeInterval,
+        lastUsedTime: (String) -> TimeInterval?
+    ) -> [HistoryFileCategory: [RecentFileItem]] {
+        var buckets: [HistoryFileCategory: [RecentFileItem]] = Dictionary(
+            uniqueKeysWithValues: HistoryFileCategory.allCases.map { ($0, []) }
+        )
+        guard maxScan > 0 else { return buckets }
+        var seen = Set<String>()
+        for rawLine in spotlightLines {
+            let path = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard accept(path, category: .all), seen.insert(path).inserted, isFile(path) else { continue }
+            let item = RecentFileItem(
+                path: path,
+                lastUsedAt: lastUsedTime(path),
+                modifiedAt: modificationTime(path)
+            )
+            addToBuckets(item, buckets: &buckets, limit: maxScan)
+        }
+        for category in HistoryFileCategory.allCases {
+            buckets[category]?.sort { $0.activityAt > $1.activityAt }
+        }
+        return buckets
+    }
+
+    private static func consumeAllCategories(
+        _ buffer: inout Data,
+        into buckets: inout [HistoryFileCategory: [RecentFileItem]],
+        seen: inout Set<String>,
+        maxScan: Int,
+        fm: FileManager
+    ) {
+        let newline: UInt8 = 0x0A
+        while let split = buffer.firstIndex(of: newline) {
+            let lineData = buffer[..<split]
+            buffer.removeSubrange(...split)
+            guard let line = String(data: lineData, encoding: .utf8) else { continue }
+            let path = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard accept(path, category: .all), seen.insert(path).inserted else { continue }
+            guard let attrs = try? fm.attributesOfItem(atPath: path),
+                  (attrs[.type] as? FileAttributeType) == .typeRegular,
+                  let modified = attrs[.modificationDate] as? Date else { continue }
+            let lastUsed = spotlightLastUsedDate(atPath: path)
+            let item = RecentFileItem(
+                path: path,
+                lastUsedAt: lastUsed,
+                modifiedAt: modified.timeIntervalSince1970
+            )
+            addToBuckets(item, buckets: &buckets, limit: maxScan)
+        }
+    }
+
+    private static func addToBuckets(
+        _ item: RecentFileItem,
+        buckets: inout [HistoryFileCategory: [RecentFileItem]],
+        limit: Int
+    ) {
+        for category in HistoryFileCategory.allCases where category.matches(path: item.path) {
+            var list = buckets[category] ?? []
+            consider(item, best: &list, limit: limit)
+            buckets[category] = list
+        }
+    }
+
     private static func scanWindow(
         home: String,
         lastUsedDays: Int,

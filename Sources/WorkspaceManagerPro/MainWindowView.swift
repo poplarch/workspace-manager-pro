@@ -574,16 +574,19 @@ struct MainWindowView: View {
                 HStack(spacing: 2) {
                     ForEach(HistoryFileCategory.allCases) { category in
                         let active = state.historyCategory == category
-                        Button(category.displayName) {
+                        Button {
                             state.setHistoryCategory(category)
+                        } label: {
+                            Text(category.displayName)
+                                .font(.system(size: max(11, state.fontSize - 2), weight: active ? .semibold : .regular))
+                                .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 3)
+                                .background(active ? Color(hex: pal.accentTint) : Color.clear)
+                                .cornerRadius(5)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: max(11, state.fontSize - 2), weight: active ? .semibold : .regular))
-                        .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .background(active ? Color(hex: pal.accentTint) : Color.clear)
-                        .cornerRadius(5)
                         .help(category.summary)
                     }
                 }

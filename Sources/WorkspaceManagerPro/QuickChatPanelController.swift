@@ -269,7 +269,7 @@ struct QuickChatPanelView: View {
                 MultilineChatInputView(
                     text: $ai.quickPrompt,
                     measuredHeight: $local.inputHeight,
-                    placeholder: "快速提问或继续追问（↩ 发送 · ⇧↩ 换行 · ⌘V 粘贴截图/文件 · Esc 清空）...",
+                    placeholder: "快速提问（↩ 发送 · ⇧↩ 换行 · Esc 关闭）",
                     fontSize: max(14.5, state.fontSize + 0.5),
                     textColorHex: pal.textStrong,
                     placeholderColorHex: pal.textMuted,
@@ -390,14 +390,11 @@ struct QuickChatPanelView: View {
 
                         if ai.quickMessages.isEmpty && !ai.quickStreaming && ai.quickError == nil {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Quick Chat · 替代 Alfred 快速问答（支持连续追问与拖拽调大窗口）")
-                                    .font(.system(size: max(12.5, state.fontSize - 1), weight: .semibold))
-                                    .foregroundColor(Color(hex: pal.text))
-                                Text("当前模型：\(ai.chatModelChoices.first(where: { $0.provider == ai.config.provider && $0.modelId == (ai.config.provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId) })?.displayName ?? (ai.config.provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId)) · 思考深度：\(ai.config.provider == .grok ? ai.config.grokThinkingLevel.displayName : ai.config.thinkingLevel.displayName)")
-                                    .font(.system(size: max(11.5, state.fontSize - 2)))
+                                Text("支持连续追问、⌘V 粘贴截图或文件，拖拽边缘可调整窗口大小")
+                                    .font(.system(size: max(12, state.fontSize - 1.5)))
                                     .foregroundColor(Color(hex: pal.textSec))
                                 if ai.apiKey.isEmpty {
-                                    Text("尚未配置 Gemini API Key，请前往主界面「设置 → AI 与模型」填写。")
+                                    Text("尚未配置 API Key，请前往主界面「设置 → AI 与模型」填写。")
                                         .font(.system(size: max(11.5, state.fontSize - 2)))
                                         .foregroundColor(Color(hex: pal.danger))
                                 }

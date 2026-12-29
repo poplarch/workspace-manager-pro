@@ -150,7 +150,7 @@ extension AppState {
                 self.historyEntries = entryBuckets[self.historyCategory] ?? []
                 self.filterHistory()
                 if !silent {
-                    self.statusMessage = "已刷新最近历史（\(self.historyCategory.displayName) · \(self.historyEntries.count) 项）"
+                    self.statusMessage = "最近历史 · \(self.historyCategory.displayName) · \(self.historyEntries.count) 项"
                 }
             }
         }

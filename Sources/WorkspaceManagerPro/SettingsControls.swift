@@ -8,7 +8,7 @@ private final class HelpTipState: ObservableObject {
 struct HelpTipButton: View {
     let tip: String
     let palette: ThemePalette
-    let fontSize: CGFloat
+    var fontSize: CGFloat = 12
     @StateObject private var pop = HelpTipState()
 
     var body: some View {
@@ -16,16 +16,16 @@ struct HelpTipButton: View {
             pop.isPresented.toggle()
         } label: {
             Image(systemName: "questionmark.circle")
-                .font(.system(size: max(11.5, fontSize - 2)))
-                .foregroundColor(Color(hex: pop.isPresented ? palette.accent : palette.textMuted))
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: pop.isPresented ? palette.accent : palette.textMuted))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(tip)
         .popover(isPresented: $pop.isPresented, arrowEdge: .bottom) {
             Text(tip)
-                .font(.system(size: max(11.5, fontSize - 2)))
-                .foregroundColor(Color(hex: palette.text))
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: palette.text))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 260, alignment: .leading)
                 .padding(12)
@@ -42,28 +42,43 @@ struct NumericStepperView: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
     let palette: ThemePalette
-    var fontSize: CGFloat = 14
+    var fontSize: CGFloat = 13
+    var fieldWidth: CGFloat = 40
     @StateObject private var input = NumericInputState()
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        let canDecrease = value > range.lowerBound
+        let canIncrease = value < range.upperBound
+
         HStack(spacing: 0) {
-            Button("−") {
+            Button {
                 commitText()
                 if value > range.lowerBound {
                     value -= 1
                     input.text = String(value)
                 }
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: canDecrease ? palette.text : palette.textMuted).opacity(canDecrease ? 1 : 0.45))
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: 26, height: 28)
+            .disabled(!canDecrease)
+
+            Rectangle()
+                .fill(Color(hex: palette.divider))
+                .frame(width: 1, height: 14)
 
             TextField("", text: $input.text)
                 .textFieldStyle(.plain)
                 .clearInputOnEscape($input.text)
-                .font(.system(size: max(12, fontSize - 1), weight: .medium).monospacedDigit())
+                .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(Color(hex: palette.textStrong))
                 .multilineTextAlignment(.center)
-                .frame(width: 36, height: 28)
+                .frame(width: fieldWidth, height: 26)
                 .focused($isFocused)
                 .onChange(of: input.text) { newVal in
                     let digits = newVal.filter { $0.isNumber }
@@ -83,21 +98,30 @@ struct NumericStepperView: View {
                     }
                 }
 
-            Button("+") {
+            Rectangle()
+                .fill(Color(hex: palette.divider))
+                .frame(width: 1, height: 14)
+
+            Button {
                 commitText()
                 if value < range.upperBound {
                     value += 1
                     input.text = String(value)
                 }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: canIncrease ? palette.text : palette.textMuted).opacity(canIncrease ? 1 : 0.45))
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: 26, height: 28)
+            .disabled(!canIncrease)
         }
-        .foregroundColor(Color(hex: palette.text))
         .background(Color(hex: palette.bgElevated))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .stroke(Color(hex: isFocused ? palette.focusBorder : palette.border), lineWidth: 1)
+                .stroke(Color(hex: isFocused ? palette.focusBorder : palette.border), lineWidth: isFocused ? 1.5 : 1)
         )
         .cornerRadius(6)
         .onAppear {

@@ -129,7 +129,7 @@ struct AIAssistantView: View {
                             .foregroundColor(Color(hex: pal.textSec))
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .frame(height: 26)
                     .background(Color(hex: pal.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
                     .cornerRadius(6)
@@ -154,12 +154,13 @@ struct AIAssistantView: View {
                         .font(.system(size: max(11, state.fontSize - 2), weight: active ? .semibold : .regular))
                         .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
+                        .frame(height: 20)
                         .background(active ? Color(hex: pal.accentTint) : Color.clear)
-                        .cornerRadius(5)
+                        .cornerRadius(4)
                     }
                 }
-                .padding(2)
+                .padding(.horizontal, 3)
+                .frame(height: 26)
                 .background(Color(hex: pal.bgElevated))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
                 .cornerRadius(6)
@@ -175,7 +176,7 @@ struct AIAssistantView: View {
                     }
                     .foregroundColor(Color(hex: ai.config.webSearchEnabled ? pal.accentText : pal.textSec))
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
+                    .frame(height: 26)
                     .background(Color(hex: ai.config.webSearchEnabled ? pal.accentTint : pal.bgElevated))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)

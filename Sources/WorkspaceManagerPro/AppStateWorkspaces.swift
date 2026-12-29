@@ -24,7 +24,7 @@ extension AppState {
         if let cached = wsEntriesCache[name] {
             wsEntries = cached
             applyWsFilter()
-            statusMessage = "已加载工作区 [\(name)]（共 \(cached.count) 个条目）"
+            statusMessage = "已加载「\(name)」· \(cached.count) 项"
             refreshWorkspaceFilesInBackground(name)
         } else {
             loadCurrentWorkspaceFiles()
@@ -71,7 +71,7 @@ extension AppState {
                 if self.selectedWorkspaceName == name && self.wsEntries != entries {
                     self.wsEntries = entries
                     self.applyWsFilter()
-                    self.statusMessage = "已加载工作区 [\(name)]（共 \(entries.count) 个条目）"
+                    self.statusMessage = "已加载「\(name)」· \(entries.count) 项"
                 }
             }
         }
@@ -106,7 +106,7 @@ extension AppState {
         wsEntriesCache[target] = entries
         wsEntries = entries
         applyWsFilter()
-        statusMessage = "已加载工作区 [\(target)]（共 \(wsEntries.count) 个条目）"
+        statusMessage = "已加载「\(target)」· \(wsEntries.count) 项"
     }
 
     private func entriesForWorkspace(_ wsName: String) -> [FileEntry] {

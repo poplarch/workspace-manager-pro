@@ -7,15 +7,15 @@ extension AIAssistantView {
     @ViewBuilder
     func emptyChatPlaceholder(pal: ThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("工作区 AI 分析助手")
+            Text("AI 助手")
                 .font(.system(size: state.fontSize + 2, weight: .semibold))
                 .foregroundColor(Color(hex: pal.textStrong))
-            Text("• 在工作区或最近历史右键「发送到 AI 分析」，或直接拖放文件到此处。\n• 点击下方「+ 工作区文件」可快速追加当前工作区里的多个文档。\n• 使用全局热键 \(ai.config.quickChatHotkey) 可随时呼出独立 Quick Chat 浮窗替代 Alfred。")
+            Text("拖放文件、从下方「工作区文件」追加文档，或按 \(ai.config.quickChatHotkey) 呼出快捷浮窗。")
                 .font(.system(size: max(12, state.fontSize - 1)))
                 .foregroundColor(Color(hex: pal.textSec))
-                .lineSpacing(4)
+                .lineSpacing(3)
             if ai.apiKey.isEmpty {
-                Button("前往设置配置 Gemini API Key") {
+                Button("配置 API Key") {
                     state.showSettingsSheet = true
                 }
                 .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1), height: 28))

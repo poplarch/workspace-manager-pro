@@ -10,7 +10,7 @@ struct ShortcutRecorderField: View {
     @Binding var shortcut: String
     let placeholder: String
     let pal: ThemePalette
-    let fontSize: CGFloat
+    var fontSize: CGFloat = 13
 
     @StateObject private var recorder = ShortcutRecorderState()
 
@@ -21,37 +21,47 @@ struct ShortcutRecorderField: View {
                 isRecording: $recorder.isRecording
             )
             HStack(spacing: 6) {
-                Image(systemName: recorder.isRecording ? "record.circle" : "keyboard")
+                Image(systemName: recorder.isRecording ? "record.circle.fill" : "keyboard")
                     .font(.system(size: 11))
-                    .foregroundColor(Color(hex: recorder.isRecording ? pal.accent : pal.icon))
+                    .foregroundStyle(Color(hex: recorder.isRecording ? pal.accent : pal.icon))
                 Text(displayText)
-                    .font(.system(size: max(11.5, fontSize - 1.5), weight: .medium))
-                    .foregroundColor(Color(hex: recorder.isRecording ? pal.accentText : (shortcut.isEmpty ? pal.textMuted : pal.textStrong)))
+                    .font(.system(size: 12.5, weight: .medium, design: hasActiveShortcut ? .rounded : .default))
+                    .foregroundStyle(Color(hex: recorder.isRecording ? pal.accentText : (hasActiveShortcut ? pal.textStrong : pal.textMuted)))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if hasActiveShortcut && !recorder.isRecording {
+                    Text(shortcut.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                        .lineLimit(1)
+                }
             }
             .padding(.horizontal, 10)
             .allowsHitTesting(false)
         }
-        .frame(width: 200, height: 30)
+        .frame(minWidth: 168, maxWidth: 224, minHeight: 26, maxHeight: 26)
         .background(Color(hex: pal.bgElevated))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .stroke(Color(hex: recorder.isRecording ? pal.focusBorder : pal.border), lineWidth: recorder.isRecording ? 1.5 : 1)
         )
         .cornerRadius(6)
+        .help(hasActiveShortcut ? "当前热键：\(shortcut)（点击重新录制，Backspace 清空）" : placeholder)
+    }
+
+    private var hasActiveShortcut: Bool {
+        let trimmed = shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != "禁用" && trimmed.lowercased() != "none"
     }
 
     private var displayText: String {
         if recorder.isRecording {
-            return "请按下组合键... (Esc 取消)"
+            return "按下组合键…"
         }
-        let trimmed = shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed == "禁用" || trimmed.lowercased() == "none" {
-            return placeholder
+        guard hasActiveShortcut else {
+            return "点击录制"
         }
-        let formatted = HotkeyHelper.formatShortcut(trimmed)
-        return formatted == trimmed ? trimmed : "\(formatted)  (\(trimmed))"
+        return HotkeyHelper.formatShortcut(shortcut.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }
 

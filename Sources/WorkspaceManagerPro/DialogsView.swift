@@ -81,248 +81,338 @@ struct SettingsDialogView: View {
 
     var body: some View {
         let pal = state.palette
-        VStack(spacing: 14) {
-            HStack(spacing: 16) {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                // Sidebar (macOS System Settings style)
                 VStack(alignment: .leading, spacing: 4) {
-                    navCategoryRow(idx: 0, icon: "paintbrush", title: "外观与主题", pal: pal)
-                    navCategoryRow(idx: 1, icon: "folder", title: "会话与恢复", pal: pal)
-                    navCategoryRow(idx: 2, icon: "gearshape", title: "系统与热键", pal: pal)
-                    navCategoryRow(idx: 3, icon: "sparkles", title: "AI 与模型", pal: pal)
+                    Text("设置")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                        .padding(.horizontal, 10)
+                        .padding(.top, 4)
+                        .padding(.bottom, 6)
+
+                    navCategoryRow(idx: 0, icon: "paintbrush.fill", tint: "#3B82F6", title: "外观与主题", pal: pal)
+                    navCategoryRow(idx: 1, icon: "folder.fill", tint: "#0EA5E9", title: "会话与恢复", pal: pal)
+                    navCategoryRow(idx: 2, icon: "gearshape.fill", tint: "#64748B", title: "系统与热键", pal: pal)
+                    navCategoryRow(idx: 3, icon: "sparkles", tint: "#8B5CF6", title: "AI 与模型", pal: pal)
+
                     Spacer()
                 }
-                .padding(10)
-                .frame(width: 176)
-                .background(Color(hex: pal.bgCard))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
-                .cornerRadius(10)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 14)
+                .frame(width: 192)
+                .frame(maxHeight: .infinity)
+                .background(Color(hex: pal.isDark ? pal.bgWin : "#F5F6F8"))
 
+                Rectangle()
+                    .fill(Color(hex: pal.divider))
+                    .frame(width: 1)
+
+                // Detail Content
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if draft.selectedPage == 0 {
-                            appearancePage(pal: pal)
-                        } else if draft.selectedPage == 1 {
-                            sessionPage(pal: pal)
-                        } else if draft.selectedPage == 2 {
-                            systemPage(pal: pal)
-                        } else {
-                            aiPage(pal: pal)
+                    VStack(alignment: .leading, spacing: 20) {
+                        pageHeader(pal: pal)
+
+                        switch draft.selectedPage {
+                        case 0: appearancePage(pal: pal)
+                        case 1: sessionPage(pal: pal)
+                        case 2: systemPage(pal: pal)
+                        default: aiPage(pal: pal)
                         }
                     }
-                    .padding(.top, 8)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 20)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
             }
 
-            HStack {
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1)
+
+            // Footer action bar
+            HStack(spacing: 10) {
+                Text("工作区管理器 Pro · v\(APP_VERSION)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(hex: pal.textMuted))
                 Spacer()
                 Button("取消") { dismiss() }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Button("保存设置") { saveAndClose() }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Color(hex: pal.bgCard))
         }
-        .padding(18)
-        .frame(width: 900, height: 540)
+        .frame(width: 820, height: 560)
         .background(Color(hex: pal.bgWin))
         .preferredColorScheme(pal.isDark ? .dark : .light)
     }
 
     @ViewBuilder
-    private func navCategoryRow(idx: Int, icon: String, title: String, pal: ThemePalette) -> some View {
+    private func pageHeader(pal: ThemePalette) -> some View {
+        let meta: (title: String, subtitle: String) = {
+            switch draft.selectedPage {
+            case 0: return ("外观与主题", "字号、浅深主题与窗口启动行为")
+            case 1: return ("会话与恢复", "历史扫描上限、自动备份与分类恢复限制")
+            case 2: return ("系统与热键", "全局快捷键、关闭行为、日志与软件更新")
+            default: return ("AI 与模型", "配置默认供应商、凭据、网络代理与 Quick Chat")
+            }
+        }()
+
+        VStack(alignment: .leading, spacing: 3) {
+            Text(meta.title)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color(hex: pal.textStrong))
+            Text(meta.subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: pal.textSec))
+        }
+        .padding(.bottom, 2)
+    }
+
+    @ViewBuilder
+    private func navCategoryRow(idx: Int, icon: String, tint: String, title: String, pal: ThemePalette) -> some View {
         let active = draft.selectedPage == idx
-        let fs = state.fontSize
         Button {
             draft.selectedPage = idx
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: max(12, fs - 1)))
-                    .foregroundColor(Color(hex: active ? pal.textStrong : pal.icon))
-                    .frame(width: 18)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 22, height: 22)
+                    .background(Color(hex: tint))
+                    .cornerRadius(6)
                 Text(title)
-                    .font(.system(size: max(12, fs - 1), weight: active ? .semibold : .regular))
-                    .foregroundColor(Color(hex: active ? pal.textStrong : pal.text))
+                    .font(.system(size: 13, weight: active ? .semibold : .regular))
+                    .foregroundStyle(Color(hex: active ? pal.textStrong : pal.text))
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(active ? Color(hex: pal.accentTint) : Color.clear)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(active ? Color(hex: pal.accent).opacity(pal.isDark ? 0.45 : 0.30) : Color.clear, lineWidth: 1)
-            )
-            .cornerRadius(6)
+            .cornerRadius(7)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private func settingsCard<Content: View>(title: String, subtitle: String, pal: ThemePalette, @ViewBuilder content: () -> Content) -> some View {
-        let fs = state.fontSize
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: fs + 2, weight: .semibold))
-                .foregroundColor(Color(hex: pal.textStrong))
-            Text(subtitle)
-                .font(.system(size: max(11, fs - 2)))
-                .foregroundColor(Color(hex: pal.textSec))
-                .padding(.bottom, 8)
+    private func settingsSection<Content: View>(
+        title: String? = nil,
+        footer: String? = nil,
+        pal: ThemePalette,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title = title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(hex: pal.textSec))
+                    .padding(.leading, 4)
+            }
 
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
                 content()
             }
-            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(hex: pal.bgCard))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
             .cornerRadius(10)
+
+            if let footer = footer, !footer.isEmpty {
+                Text(footer)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hex: pal.textMuted))
+                    .padding(.horizontal, 6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
+    private func rowDivider(pal: ThemePalette) -> some View {
+        Rectangle()
+            .fill(Color(hex: pal.divider))
+            .frame(height: 1)
+            .padding(.leading, 14)
+    }
+
+    @ViewBuilder
     private func appearancePage(pal: ThemePalette) -> some View {
-        settingsCard(title: "外观与主题", subtitle: "自定义界面字号、GitHub 浅色与 JetBrains IDEA 深色主题及窗口行为", pal: pal) {
-            settingRow(title: "界面字号 (px)", desc: "调整界面文字与表格行高 (12 ~ 20)", pal: pal) {
-                NumericStepperView(value: $draft.fontSize, range: 12...20, palette: pal, fontSize: state.fontSize)
+        settingsSection(pal: pal) {
+            settingRow(title: "界面字号", desc: "调整文件列表文字与表格行高（12–20 pt）", pal: pal) {
+                HStack(spacing: 6) {
+                    NumericStepperView(value: $draft.fontSize, range: 12...20, palette: pal)
+                    Text("pt")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                }
             }
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
-            settingRow(title: "界面主题", desc: "支持跟随系统或按时间段自动切换", pal: pal) {
-                Picker("", selection: $draft.themeMode) {
+            settingRow(title: "界面主题", desc: "浅色、深色、跟随系统或定时切换", pal: pal) {
+                Picker("界面主题", selection: $draft.themeMode) {
                     ForEach(ThemeMode.allCases) { m in
                         Text(m.displayName).tag(m.rawValue)
                     }
                 }
                 .labelsHidden()
+                .frame(width: 164)
             }
 
             if draft.themeMode == "schedule" {
-                Divider().background(Color(hex: pal.divider))
-                settingRow(title: "深色时间段 (24 小时制)", desc: "每日定时自动切换为深色主题", pal: pal) {
+                rowDivider(pal: pal)
+                settingRow(title: "深色时间段", desc: "每日 24 小时制定时切换为深色", pal: pal) {
                     HStack(spacing: 6) {
-                        NumericStepperView(value: $draft.darkStartHour, range: 0...23, palette: pal, fontSize: state.fontSize)
-                        Text("至")
-                            .font(.system(size: max(12, state.fontSize - 1)))
-                            .foregroundColor(Color(hex: pal.textSec))
-                        NumericStepperView(value: $draft.darkEndHour, range: 0...23, palette: pal, fontSize: state.fontSize)
+                        NumericStepperView(value: $draft.darkStartHour, range: 0...23, palette: pal, fieldWidth: 34)
+                        Text("时至")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: pal.textSec))
+                        NumericStepperView(value: $draft.darkEndHour, range: 0...23, palette: pal, fieldWidth: 34)
+                        Text("时")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: pal.textSec))
                     }
                 }
             }
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
-            Toggle("启动工作区后自动隐藏主窗口", isOn: $draft.hideAfterLaunch)
-                .font(.system(size: max(12, state.fontSize - 1)))
-                .foregroundColor(Color(hex: pal.text))
+            toggleRow(
+                title: "启动后自动隐藏主窗口",
+                desc: "打开应用后静默驻留菜单栏，通过热键唤醒",
+                isOn: $draft.hideAfterLaunch,
+                pal: pal
+            )
         }
     }
 
     @ViewBuilder
     private func sessionPage(pal: ThemePalette) -> some View {
-        settingsCard(title: "会话与恢复", subtitle: "调整近期历史扫描上限、静默备份频率与分类限流数量", pal: pal) {
-            settingRow(title: "自动快照频率 (分钟)", desc: "定时备份近期活动文档列表到 AutoSave.txt", pal: pal) {
-                NumericStepperView(value: $draft.autoSaveInterval, range: 1...60, palette: pal, fontSize: state.fontSize)
-            }
-            Divider().background(Color(hex: pal.divider))
-            settingRow(title: "最近历史扫描上限", desc: "Spotlight 近期文档最大展示条目数", pal: pal) {
-                NumericStepperView(value: $draft.maxScanFiles, range: 10...200, palette: pal, fontSize: state.fontSize)
-            }
-            Divider().background(Color(hex: pal.divider))
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("分类限流恢复数量")
-                        .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
-                        .foregroundColor(Color(hex: pal.text))
-                    Text("⚡ 恢复会话时各类型最多打开数量 (Word / Excel / PPT / PDF)")
-                        .font(.system(size: max(11, state.fontSize - 2.5)))
-                        .foregroundColor(Color(hex: pal.textSec))
-                        .fixedSize(horizontal: false, vertical: true)
+        settingsSection(title: "历史扫描与快照", pal: pal) {
+            settingRow(title: "自动快照频率", desc: "定期备份近期活动文档列表", pal: pal) {
+                HStack(spacing: 6) {
+                    NumericStepperView(value: $draft.autoSaveInterval, range: 1...60, palette: pal)
+                    Text("分钟")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                        .frame(width: 28, alignment: .leading)
                 }
+            }
 
-                HStack(spacing: 16) {
-                    restoreLimitItem(label: "Word (DOC)", value: $draft.restoreWpsCount, pal: pal)
-                    restoreLimitItem(label: "Excel (XLS)", value: $draft.restoreEtCount, pal: pal)
-                    restoreLimitItem(label: "PPT", value: $draft.restoreWppCount, pal: pal)
-                    restoreLimitItem(label: "PDF", value: $draft.restorePdfCount, pal: pal)
+            rowDivider(pal: pal)
+
+            settingRow(title: "最近历史扫描上限", desc: "每个分类最多保留的近期文件数（10–200）", pal: pal) {
+                HStack(spacing: 6) {
+                    NumericStepperView(value: $draft.maxScanFiles, range: 10...200, palette: pal, fieldWidth: 46)
+                    Text("项")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                        .frame(width: 28, alignment: .leading)
                 }
             }
+        }
+
+        settingsSection(
+            title: "分类恢复上限",
+            footer: "执行「恢复会话」时，各类文档一次最多自动打开的数量（0 表示跳过该类型）。",
+            pal: pal
+        ) {
+            HStack(spacing: 12) {
+                restoreLimitItem(label: "Word (DOC)", value: $draft.restoreWpsCount, pal: pal)
+                restoreLimitItem(label: "Excel (XLS)", value: $draft.restoreEtCount, pal: pal)
+                restoreLimitItem(label: "PPT", value: $draft.restoreWppCount, pal: pal)
+                restoreLimitItem(label: "PDF", value: $draft.restorePdfCount, pal: pal)
+            }
+            .padding(14)
         }
     }
 
     @ViewBuilder
     private func systemPage(pal: ThemePalette) -> some View {
         let conflict = HotkeyHelper.checkConflict(draft.globalHotkey, otherHotkey: draft.aiQuickHotkey)
-        settingsCard(title: "系统与热键", subtitle: "配置全局呼出热键、关闭行为与可观测性运行日志级别", pal: pal) {
+        settingsSection(title: "快捷键与窗口", pal: pal) {
             settingRow(
                 title: "全局唤醒快捷键",
                 desc: "点击右侧框后直接按下组合键录制",
-                tip: "默认 Ctrl+Cmd+W。点击录制框后直接按下组合键（如 ⌥Space 或 ⌘⇧Space），按 Backspace 或点击 × 可清空禁用。",
+                tip: "默认 Ctrl+Cmd+W。点击录制框后直接按下组合键（如 ⌥Space 或 ⌘⇧Space），按 Backspace 可清空禁用。",
                 pal: pal
             ) {
                 VStack(alignment: .trailing, spacing: 4) {
                     ShortcutRecorderField(
                         shortcut: $draft.globalHotkey,
-                        placeholder: "点击录制 (如 Ctrl+Cmd+W)",
-                        pal: pal,
-                        fontSize: state.fontSize
+                        placeholder: "点击录制",
+                        pal: pal
                     )
                     if conflict.level != "ok" {
                         Text(conflict.message)
-                            .font(.system(size: max(10.5, state.fontSize - 3)))
-                            .foregroundColor(Color(hex: conflict.level == "error" ? pal.danger : pal.textSec))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: conflict.level == "error" ? pal.danger : pal.textSec))
                     }
                 }
             }
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
-            Toggle("点击窗口关闭按钮时最小化到菜单栏（不退出应用）", isOn: $draft.minimizeOnClose)
-                .font(.system(size: max(12, state.fontSize - 1)))
-                .foregroundColor(Color(hex: pal.text))
+            toggleRow(
+                title: "关闭窗口时最小化到菜单栏",
+                desc: "点击红灯按钮时不退出应用，保持后台热键可用",
+                isOn: $draft.minimizeOnClose,
+                pal: pal
+            )
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
             settingRow(
                 title: "运行日志级别",
-                desc: "默认 Silent 不生成日志文件",
+                desc: "默认静默不写入日志文件",
                 tip: "排查问题时可切换为 Info 或 Debug（日志保存在应用数据目录的 workspace_manager.log）。",
                 pal: pal
             ) {
-                Picker("", selection: $draft.logLevel) {
+                Picker("运行日志级别", selection: $draft.logLevel) {
                     ForEach(LogLevel.allCases) { lvl in
                         Text(lvl.displayName).tag(lvl.rawValue)
                     }
                 }
                 .labelsHidden()
+                .frame(width: 196)
             }
         }
 
-        settingsCard(title: "软件更新", subtitle: "自动检测 GitHub Releases 新版本并支持一键下载覆盖安装", pal: pal) {
-            Toggle("启动时自动检查 GitHub Releases 新版本", isOn: Binding(
-                get: { state.updateController.autoCheckEnabled },
-                set: { state.updateController.autoCheckEnabled = $0 }
-            ))
-            .font(.system(size: max(12, state.fontSize - 1)))
-            .foregroundColor(Color(hex: pal.text))
+        settingsSection(title: "软件更新", pal: pal) {
+            toggleRow(
+                title: "启动时自动检查更新",
+                desc: "自动检测 GitHub Releases 新版本",
+                isOn: Binding(
+                    get: { state.updateController.autoCheckEnabled },
+                    set: { state.updateController.autoCheckEnabled = $0 }
+                ),
+                pal: pal
+            )
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
             settingRow(
                 title: "当前版本 v\(state.updateController.currentVersion)",
-                desc: "发现新版本时可一键下载 .dmg 并覆盖当前应用后自动重启",
+                desc: "发现新版本时支持一键下载并覆盖重启",
                 pal: pal
             ) {
-                Button("立即检查更新") {
+                Button("检查更新") {
                     dismiss()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         state.updateController.checkForUpdatesManually(openSheet: true)
                     }
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
             }
         }
     }
@@ -330,35 +420,37 @@ struct SettingsDialogView: View {
     @ViewBuilder
     private func aiPage(pal: ThemePalette) -> some View {
         let aiConflict = HotkeyHelper.checkConflict(draft.aiQuickHotkey, otherHotkey: draft.globalHotkey)
-        settingsCard(
-            title: "当前供应商",
-            subtitle: draft.aiProvider == .grok
-                ? "Grok 密钥只写入钥匙串账户 grok_api_key。已有对话保持自己的供应商。"
-                : "Gemini 密钥保存在登录钥匙串。已有对话保持自己的供应商。",
+        settingsSection(
+            title: "供应商与凭据",
+            footer: draft.aiProvider == .grok
+                ? "Grok 密钥仅保存在登录钥匙串中，已有对话保持各自的供应商。"
+                : "Gemini 密钥仅保存在登录钥匙串中，已有对话保持各自的供应商。",
             pal: pal
         ) {
-            settingRow(title: "默认供应商", desc: "新建对话和 Quick Chat 使用的接口。", pal: pal) {
-                Picker("", selection: $draft.aiProvider) {
+            settingRow(title: "默认供应商", desc: "新建对话与 Quick Chat 默认使用的接口", pal: pal) {
+                Picker("默认供应商", selection: $draft.aiProvider) {
                     ForEach(AIProvider.allCases, id: \.self) { provider in
                         Text(provider.displayName).tag(provider)
                     }
                 }
+                .pickerStyle(.segmented)
                 .labelsHidden()
+                .frame(width: 168)
                 .onChange(of: draft.aiProvider) { _ in
                     draft.aiTestStatus = ""
                 }
             }
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
             if draft.aiProvider == .grok {
-                settingRow(title: "Grok 账号", desc: "使用 SuperGrok 或 X Premium 订阅，不走 API 充值。", pal: pal) {
+                settingRow(title: "Grok 账号", desc: "使用 SuperGrok 或 X Premium 订阅", pal: pal) {
                     VStack(alignment: .trailing, spacing: 6) {
                         if ai.grokSignedIn {
                             HStack(spacing: 8) {
                                 Text(ai.grokAccountLabel.isEmpty ? "已登录" : ai.grokAccountLabel)
-                                    .font(.system(size: max(12, state.fontSize - 1)))
-                                    .foregroundColor(Color(hex: pal.textStrong))
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Color(hex: pal.textStrong))
                                     .lineLimit(1)
                                 Button("退出登录") {
                                     let account = ai.grokAccountLabel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -372,38 +464,37 @@ struct SettingsDialogView: View {
                                     guard alert.runModal() == .alertSecondButtonReturn else { return }
                                     ai.signOutOfGrok()
                                 }
-                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
                             }
                         } else {
-                            Button(ai.grokLoginBusy ? "登录中..." : "用 Grok 账号登录") {
+                            Button(ai.grokLoginBusy ? "登录中…" : "用 Grok 账号登录") {
                                 ai.signInToGrok()
                             }
-                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
                             .disabled(ai.grokLoginBusy)
                         }
                         if !ai.grokLoginHint.isEmpty {
                             Text(ai.grokLoginHint)
-                                .font(.system(size: max(11, state.fontSize - 2)))
-                                .foregroundColor(Color(hex: pal.textSec))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(hex: pal.textSec))
                                 .multilineTextAlignment(.trailing)
                                 .textSelection(.enabled)
-                                .frame(width: 280, alignment: .trailing)
                         }
                     }
                 }
 
-                Divider().background(Color(hex: pal.divider))
+                rowDivider(pal: pal)
 
-                settingRow(title: "Grok API Key", desc: "没有订阅登录时才使用，按量计费。只写入钥匙串。", pal: pal) {
-                    VStack(alignment: .trailing, spacing: 6) {
+                settingRow(title: "Grok API Key", desc: "无订阅登录时按量计费", pal: pal) {
+                    VStack(alignment: .trailing, spacing: 5) {
                         HStack(spacing: 6) {
                             SecureField("xai-...", text: $draft.aiGrokAPIKey)
                                 .textFieldStyle(.plain)
                                 .clearInputOnEscape($draft.aiGrokAPIKey)
-                                .font(.system(size: max(12, state.fontSize - 1)))
+                                .font(.system(size: 12.5))
                                 .padding(.horizontal, 10)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 30)
+                                .frame(height: 26)
                                 .background(Color(hex: pal.bgElevated))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                                 .cornerRadius(6)
@@ -440,31 +531,30 @@ struct SettingsDialogView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
                             .disabled(draft.aiTesting)
                         }
-                        .frame(width: 280, alignment: .trailing)
+                        .frame(width: 304)
                         if !draft.aiTestStatus.isEmpty {
                             Text(draft.aiTestStatus)
-                                .font(.system(size: max(11, state.fontSize - 2.5)))
-                                .foregroundColor(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
                                 .multilineTextAlignment(.trailing)
-                                .frame(width: 280, alignment: .trailing)
+                                .frame(width: 304, alignment: .trailing)
                         }
                     }
-                    .frame(width: 280, alignment: .trailing)
                 }
             } else {
-                settingRow(title: "Gemini API Key", desc: "保存在登录钥匙串的 gemini_api_key，不写入会话或配置。", pal: pal) {
-                    VStack(alignment: .trailing, spacing: 6) {
+                settingRow(title: "Gemini API Key", desc: "安全存储在系统登录钥匙串", pal: pal) {
+                    VStack(alignment: .trailing, spacing: 5) {
                         HStack(spacing: 6) {
                             SecureField("AIza...", text: $draft.aiApiKey)
                                 .clearInputOnEscape($draft.aiApiKey)
                                 .textFieldStyle(.plain)
-                                .font(.system(size: max(12, state.fontSize - 1)))
+                                .font(.system(size: 12.5))
                                 .padding(.horizontal, 10)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 30)
+                                .frame(height: 26)
                                 .background(Color(hex: pal.bgElevated))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                                 .cornerRadius(6)
@@ -478,7 +568,7 @@ struct SettingsDialogView: View {
                                         draft.aiTestStatus = "未在旧钥匙串中找到已保存的 API Key"
                                     }
                                 }
-                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
                                 .help("从旧钥匙串导入")
                             }
                             Button("测试") {
@@ -513,165 +603,196 @@ struct SettingsDialogView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11, state.fontSize - 2)))
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
                             .disabled(draft.aiTesting)
                         }
-                        .frame(width: 280, alignment: .trailing)
+                        .frame(width: 304)
                         if !draft.aiTestStatus.isEmpty {
                             Text(draft.aiTestStatus)
-                                .font(.system(size: max(11, state.fontSize - 2.5)))
-                                .foregroundColor(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
                                 .multilineTextAlignment(.trailing)
-                                .frame(width: 280, alignment: .trailing)
+                                .frame(width: 304, alignment: .trailing)
                         }
                     }
-                    .frame(width: 280, alignment: .trailing)
                 }
 
-                Divider().background(Color(hex: pal.divider))
+                rowDivider(pal: pal)
 
                 settingRow(
                     title: "API Base URL",
-                    desc: "Gemini 官方地址，也可填兼容网关。",
+                    desc: "官方地址或兼容网关",
                     pal: pal
                 ) {
                     TextField("https://generativelanguage.googleapis.com", text: $draft.aiBaseURL)
                         .textFieldStyle(.plain)
                         .clearInputOnEscape($draft.aiBaseURL)
-                        .font(.system(size: max(12, state.fontSize - 1)))
+                        .font(.system(size: 12))
                         .padding(.horizontal, 10)
-                        .frame(width: 280, height: 30)
+                        .frame(width: 304, height: 26)
                         .background(Color(hex: pal.bgElevated))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                         .cornerRadius(6)
                 }
 
-                Divider().background(Color(hex: pal.divider))
+                rowDivider(pal: pal)
 
-                Toggle("AI 回复后自动提炼下一步追问建议（点击填入可编辑）", isOn: $draft.aiAutoFollowUp)
-                    .font(.system(size: max(12, state.fontSize - 1)))
-                    .foregroundColor(Color(hex: pal.text))
+                toggleRow(
+                    title: "自动生成追问建议",
+                    desc: "每次回复后提炼可点击编辑的下一步提问",
+                    isOn: $draft.aiAutoFollowUp,
+                    pal: pal
+                )
             }
         }
 
-        settingsCard(
-            title: "所有供应商共用",
-            subtitle: "下面两项不随 Gemini / Grok 切换，两边的请求都使用这里的值。",
+        settingsSection(
+            title: "网络与超时",
+            footer: "以下配置对 Gemini 与 Grok 均生效。",
             pal: pal
         ) {
             settingRow(
-                title: "AI 专用代理 (HTTP / SOCKS5)",
-                desc: "Gemini 和 Grok 的请求都走这里，留空则跟随系统代理。",
+                title: "专用代理",
+                desc: "HTTP / SOCKS5，留空跟随系统代理",
                 tip: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，也可直接填 127.0.0.1:7890。",
                 pal: pal
             ) {
-                TextField("如 http://127.0.0.1:7890", text: $draft.aiProxyURL)
+                TextField("http://127.0.0.1:7890", text: $draft.aiProxyURL)
                     .textFieldStyle(.plain)
                     .clearInputOnEscape($draft.aiProxyURL)
-                    .font(.system(size: max(12, state.fontSize - 1)))
+                    .font(.system(size: 12.5))
                     .padding(.horizontal, 10)
-                    .frame(width: 280, height: 30)
+                    .frame(width: 304, height: 26)
                     .background(Color(hex: pal.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                     .cornerRadius(6)
             }
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
             settingRow(
-                title: "请求超时 (秒)",
-                desc: "长回复或大文件分析建议 120 ~ 300 秒。",
+                title: "请求超时",
+                desc: "长回复或大文件分析建议 120–300 秒",
                 pal: pal
             ) {
-                NumericStepperView(value: $draft.aiTimeoutSeconds, range: 30...600, palette: pal, fontSize: state.fontSize)
+                HStack(spacing: 6) {
+                    NumericStepperView(value: $draft.aiTimeoutSeconds, range: 30...600, palette: pal, fieldWidth: 46)
+                    Text("秒")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                }
             }
         }
 
-        settingsCard(
-            title: "Quick Chat 与提示词",
-            subtitle: "与供应商无关，主窗口和快速提问共用。",
-            pal: pal
-        ) {
+        settingsSection(title: "Quick Chat 与提示词", pal: pal) {
             settingRow(
-                title: "Quick Chat 全局热键",
-                desc: "点击右侧框后直接按下组合键录制（默认 Ctrl+Alt+Space）",
-                tip: "随时随地呼出独立 Quick Chat 浮窗，不弹主窗口。按 Backspace 或点击 × 可禁用。",
+                title: "Quick Chat 热键",
+                desc: "随时呼出独立快速提问浮窗",
+                tip: "默认 Ctrl+Alt+Space，不弹出主窗口。按 Backspace 可清空禁用。",
                 pal: pal
             ) {
                 VStack(alignment: .trailing, spacing: 4) {
                     ShortcutRecorderField(
                         shortcut: $draft.aiQuickHotkey,
-                        placeholder: "点击录制 (如 Ctrl+Alt+Space)",
-                        pal: pal,
-                        fontSize: state.fontSize
+                        placeholder: "点击录制",
+                        pal: pal
                     )
                     if aiConflict.level != "ok" {
                         Text(aiConflict.message)
-                            .font(.system(size: max(10.5, state.fontSize - 3)))
-                            .foregroundColor(Color(hex: aiConflict.level == "error" ? pal.danger : pal.textSec))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: aiConflict.level == "error" ? pal.danger : pal.textSec))
                     }
                 }
             }
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
-            Toggle("呼出 Quick Chat 后失去焦点自动隐藏（类 Alfred / Spotlight 体验）", isOn: $draft.aiQuickHideOnBlur)
-                .font(.system(size: max(12, state.fontSize - 1)))
-                .foregroundColor(Color(hex: pal.text))
+            toggleRow(
+                title: "失焦时自动隐藏",
+                desc: "切到其他窗口时收起浮窗，类似 Spotlight",
+                isOn: $draft.aiQuickHideOnBlur,
+                pal: pal
+            )
 
-            Divider().background(Color(hex: pal.divider))
+            rowDivider(pal: pal)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("系统提示词 (System Prompt)")
-                    .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
-                    .foregroundColor(Color(hex: pal.text))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("系统提示词")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                    Spacer()
+                    Text("\(draft.aiSystemPrompt.count) 字")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                }
                 TextEditor(text: $draft.aiSystemPrompt)
-                    .font(.system(size: max(11.5, state.fontSize - 2)))
+                    .font(.system(size: 12))
+                    .lineSpacing(3)
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .frame(height: 88)
+                    .frame(height: 128)
                     .background(Color(hex: pal.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                     .cornerRadius(6)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
     }
 
     @ViewBuilder
     private func restoreLimitItem(label: String, value: Binding<Int>, pal: ThemePalette) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .center, spacing: 6) {
             Text(label)
-                .font(.system(size: max(11, state.fontSize - 2.5), weight: .medium))
-                .foregroundColor(Color(hex: pal.textSec))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(hex: pal.textSec))
                 .fixedSize()
-            NumericStepperView(value: value, range: 0...20, palette: pal, fontSize: state.fontSize)
+            NumericStepperView(value: value, range: 0...20, palette: pal, fieldWidth: 34)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func toggleRow(title: String, desc: String, isOn: Binding<Bool>, pal: ThemePalette) -> some View {
+        settingRow(title: title, desc: desc, pal: pal) {
+            Toggle(title, isOn: isOn)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
         }
     }
 
     @ViewBuilder
-    private func settingRow<Right: View>(title: String, desc: String, tip: String? = nil, pal: ThemePalette, @ViewBuilder right: () -> Right) -> some View {
-        let fs = state.fontSize
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
+    private func settingRow<Right: View>(
+        title: String,
+        desc: String,
+        tip: String? = nil,
+        pal: ThemePalette,
+        @ViewBuilder right: () -> Right
+    ) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
                     Text(title)
-                        .font(.system(size: max(12, fs - 1), weight: .semibold))
-                        .foregroundColor(Color(hex: pal.text))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(hex: pal.textStrong))
                     if let tip = tip {
-                        HelpTipButton(tip: tip, palette: pal, fontSize: fs)
+                        HelpTipButton(tip: tip, palette: pal)
                     }
                 }
                 Text(desc)
-                    .font(.system(size: max(11, fs - 2.5)))
-                    .foregroundColor(Color(hex: pal.textSec))
-                    .lineLimit(2)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(hex: pal.textSec))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
             right()
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(width: 280, alignment: .trailing)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 46)
     }
 
     private func saveAndClose() {

@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.7"
+public let APP_VERSION = "1.2.8"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,14 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.8",
+        date: "2026-12-29",
+        items: [
+            "设置面板全面重构：采用 macOS 原生分组卡片、Switch 开关、SF Symbol 图标徽章、统一 26pt 控件高度与分段提供商切换，修复快捷键录制截断问题并精简说明文案。",
+            "主界面与 Quick Chat 体验打磨：统一工作区管理、最近历史与 AI 助手的按钮高度和 SF Symbol 图标标签，全面精简搜索框占位符、空状态指引及状态栏文案。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.7",
         date: "2026-12-29",

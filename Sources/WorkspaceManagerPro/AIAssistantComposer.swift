@@ -50,8 +50,8 @@ extension AIAssistantView {
                     }
                     .font(.system(size: max(11.5, state.fontSize - 2), weight: .medium))
                     .foregroundColor(Color(hex: pal.accentText))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
                     .background(Color(hex: pal.accentTint))
                     .cornerRadius(6)
                 }
@@ -59,7 +59,7 @@ extension AIAssistantView {
                 .popover(isPresented: $local.showWorkspacePicker, arrowEdge: .top) {
                     workspaceFilePickerPopover(pal: pal)
                 }
-                .help("从任意工作区或本地快速追加文件到对话")
+                .help("从工作区追加文件到对话")
 
                 let actions = contextualQuickActions(for: session)
                 ForEach(actions) { action in
@@ -74,8 +74,8 @@ extension AIAssistantView {
                     .buttonStyle(.plain)
                     .font(.system(size: max(11.5, state.fontSize - 2)))
                     .foregroundColor(Color(hex: pal.textSec))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
                     .background(Color(hex: pal.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
                     .cornerRadius(6)
@@ -89,7 +89,7 @@ extension AIAssistantView {
                 MultilineChatInputView(
                     text: $ai.composerText,
                     measuredHeight: $local.composerHeight,
-                    placeholder: "输入问题（↩ 发送 · ⇧↩ 换行 · 支持 ⌘V 粘贴图片/文件或拖入附件）...",
+                    placeholder: "输入问题（↩ 发送 · ⇧↩ 换行 · 支持粘贴或拖入文件）",
                     fontSize: state.fontSize,
                     textColorHex: pal.textStrong,
                     placeholderColorHex: pal.textMuted,
@@ -326,7 +326,7 @@ extension AIAssistantView {
                                 .lineLimit(1)
                             Spacer()
                             if choice.usageCount > 0 {
-                                Text("\(choice.usageCount)次")
+                                Text("\(choice.usageCount) 次")
                                     .font(.system(size: 10.5).monospacedDigit())
                                     .foregroundColor(Color(hex: pal.textMuted))
                             }

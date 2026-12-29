@@ -63,14 +63,14 @@ struct WorkspaceSidebarView: View {
             }
 
             HStack(spacing: 6) {
-                TextField("新工作区名称...", text: $local.newWorkspaceName)
+                TextField("新工作区…", text: $local.newWorkspaceName)
                     .focused($isNewWsFocused)
                     .textFieldStyle(.plain)
                     .clearInputOnEscape($local.newWorkspaceName)
-                    .font(.system(size: state.fontSize))
+                    .font(.system(size: max(12, state.fontSize - 1)))
                     .foregroundColor(Color(hex: pal.text))
                     .padding(.horizontal, 10)
-                    .frame(height: 34)
+                    .frame(height: 30)
                     .background(Color(hex: pal.bgCard))
                     .overlay(alignment: .trailing) {
                         if state.showCommandHints {
@@ -90,8 +90,7 @@ struct WorkspaceSidebarView: View {
                 Button("新建") {
                     submitNewWorkspace()
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: state.fontSize))
-                .frame(height: 34)
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1), height: 30))
             }
         }
         .onChange(of: state.focusNewWorkspaceTrigger) { _ in

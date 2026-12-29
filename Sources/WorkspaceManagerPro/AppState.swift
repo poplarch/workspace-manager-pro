@@ -48,6 +48,10 @@ final class AppState: ObservableObject {
     @Published var histFilterText: String = "" {
         didSet { scheduleHistoryFilter() }
     }
+    @Published var historyCategory: HistoryFileCategory = {
+        let raw = UserDefaults.standard.string(forKey: "WorkspaceManagerPro.historyCategory") ?? ""
+        return HistoryFileCategory(rawValue: raw) ?? .documents
+    }()
 
     @Published var wsSidebarVisible: Bool = true
     @Published var histSidebarVisible: Bool = false

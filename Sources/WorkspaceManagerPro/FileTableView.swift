@@ -94,7 +94,7 @@ struct FileTableView: NSViewRepresentable {
         let cols: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, maxWidth: CGFloat?, align: NSTextAlignment, isLast: Bool)] = [
             ("name", "名称", 290, 180, nil, .left, false),
             ("size", "大小", 96, 84, 120, .right, false),
-            ("mtime", "修改时间", 168, 152, 200, .left, false),
+            ("mtime", isWorkspaceMode ? "修改时间" : "最近活动", 168, 152, 200, .left, false),
             ("path", "路径", 320, 160, nil, .left, true)
         ]
 

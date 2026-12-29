@@ -31,7 +31,7 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
   - Space (AND), `|` (OR), `!` (exclude)
 
 ### 3. Recent History Archiving: Save What You Just Worked On
-- Automatically aggregates recently opened documents so you no longer have to dig through Finder folders.
+- Automatically aggregates recent files with escalating time-window fallback and **Recent Activity** sorting (`max(lastUsed, modified)`), plus quick **`Documents` / `Media` / `Code` / `All`** filter pills (defaulting to Documents).
 - Drag files onto the left workspace sidebar to archive, or press `⌘S` to auto-generate a smart workspace name from keywords or filenames. One-click restore (`⇧⌘R`) is also available for recent Word / Excel / PPT / PDF files.
 
 ### 4. Built-in AI Assistant (Gemini and Grok): Drop Files & Ask Away

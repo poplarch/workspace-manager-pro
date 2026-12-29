@@ -1,10 +1,105 @@
+import CoreServices
 import Foundation
+
+public enum HistoryFileCategory: String, CaseIterable, Identifiable {
+    case documents
+    case media
+    case code
+    case all
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .documents: return "文档"
+        case .media: return "媒体"
+        case .code: return "代码"
+        case .all: return "全部"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .documents: return "Word / Excel / PPT / WPS / PDF / 电子书 / MD / TXT"
+        case .media: return "图片 / 设计稿 / 音频 / 视频"
+        case .code: return "源码 / 脚本 / 配置 / 日志"
+        case .all: return "全部 Spotlight 近期文件"
+        }
+    }
+
+    private static let documentExtensions: Set<String> = [
+        "doc", "docx", "xls", "xlsx", "xlsm", "csv", "tsv", "ppt", "pptx",
+        "wps", "et", "dps", "rtf", "odt", "ods", "odp",
+        "pages", "numbers", "key",
+        "pdf", "epub", "mobi", "azw3",
+        "md", "markdown", "txt", "org", "xmind", "mind"
+    ]
+
+    private static let mediaExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "bmp", "tiff", "tif", "svg", "ico",
+        "psd", "ai", "sketch", "fig",
+        "mp4", "mov", "mkv", "avi", "webm", "m4v",
+        "mp3", "m4a", "wav", "flac", "aac", "ogg"
+    ]
+
+    private static let codeExtensions: Set<String> = [
+        "java", "kt", "scala", "go", "py", "js", "jsx", "ts", "tsx", "mjs", "cjs",
+        "lua", "swift", "c", "cc", "cpp", "cxx", "h", "hpp", "m", "mm",
+        "rs", "rb", "php", "cs", "sql", "sh", "bash", "zsh", "ps1", "bat",
+        "html", "htm", "css", "scss", "less", "vue", "svelte",
+        "json", "json5", "yaml", "yml", "xml", "toml", "ini", "cfg", "conf",
+        "env", "properties", "plist", "log", "diff", "patch", "graphql", "proto", "gradle"
+    ]
+
+    private static let codeFileNames: Set<String> = [
+        "dockerfile", "makefile", "gemfile", "rakefile", "podfile", "cartfile"
+    ]
+
+    public func matches(path: String) -> Bool {
+        if self == .all { return true }
+        let fileName = (path as NSString).lastPathComponent
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        switch self {
+        case .documents:
+            return Self.documentExtensions.contains(ext)
+        case .media:
+            return Self.mediaExtensions.contains(ext)
+        case .code:
+            if Self.codeFileNames.contains(fileName.lowercased()) { return true }
+            return Self.codeExtensions.contains(ext)
+        case .all:
+            return true
+        }
+    }
+}
+
+public struct RecentFileItem: Equatable {
+    public let path: String
+    public let lastUsedAt: TimeInterval?
+    public let modifiedAt: TimeInterval
+    public let activityAt: TimeInterval
+
+    public init(path: String, lastUsedAt: TimeInterval?, modifiedAt: TimeInterval) {
+        self.path = path
+        self.lastUsedAt = lastUsedAt
+        self.modifiedAt = modifiedAt
+        self.activityAt = max(lastUsedAt ?? 0, modifiedAt)
+    }
+}
 
 public enum RecentHistoryService {
     private static let excludeParts = [
         "/Library/", "/.", "/build/", "/dist/", "/.venv/", "/node_modules/", "/__pycache__/", ".iconset/"
     ]
     private static let spotlightTimeout: TimeInterval = 8
+    /// Escalating (lastUsedDays, modifiedDays) windows.
+    /// Stops as soon as `maxScan` valid unique files are collected.
+    public static let fallbackWindows: [(lastUsedDays: Int, modifiedDays: Int)] = [
+        (30, 14),
+        (90, 90),
+        (180, 180),
+        (365, 365)
+    ]
 
     /// Spotlight only. Keeps the newest `maxScan` regular files by modification time.
     /// A newer path is kept even when it appears after the first `maxScan` lines.
@@ -14,24 +109,95 @@ public enum RecentHistoryService {
         isFile: (String) -> Bool,
         modificationTime: (String) -> TimeInterval
     ) -> [String] {
-        var best: [(path: String, time: TimeInterval)] = []
+        var best: [RecentFileItem] = []
         var seen = Set<String>()
         for rawLine in spotlightLines {
             let path = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard accept(path), seen.insert(path).inserted, isFile(path) else { continue }
-            consider(path, time: modificationTime(path), best: &best, limit: maxScan)
+            let item = RecentFileItem(path: path, lastUsedAt: nil, modifiedAt: modificationTime(path))
+            consider(item, best: &best, limit: maxScan)
         }
-        return best.sorted { $0.time > $1.time }.map(\.path)
+        return best.sorted { $0.activityAt > $1.activityAt }.map(\.path)
     }
 
-    public static func scanRecentFiles(maxScan: Int = 40) -> [String] {
+    /// Walks escalating time windows and stops once `maxScan` valid unique files are collected.
+    /// Filters by `category` before counting toward `maxScan`.
+    /// Ranks items by `activityAt = max(lastUsedAt ?? 0, modifiedAt)`.
+    public static func assembleWithFallback(
+        windows: [(lastUsedDays: Int, modifiedDays: Int)] = fallbackWindows,
+        maxScan: Int,
+        category: HistoryFileCategory = .all,
+        fetchLines: (_ lastUsedDays: Int, _ modifiedDays: Int) -> [String],
+        isFile: (String) -> Bool,
+        modificationTime: (String) -> TimeInterval,
+        lastUsedTime: (String) -> TimeInterval?
+    ) -> [RecentFileItem] {
+        guard maxScan > 0 else { return [] }
+        var best: [RecentFileItem] = []
+        var seen = Set<String>()
+        for window in windows {
+            let lines = fetchLines(window.lastUsedDays, window.modifiedDays)
+            for rawLine in lines {
+                let path = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard accept(path, category: category), seen.insert(path).inserted, isFile(path) else { continue }
+                let item = RecentFileItem(
+                    path: path,
+                    lastUsedAt: lastUsedTime(path),
+                    modifiedAt: modificationTime(path)
+                )
+                consider(item, best: &best, limit: maxScan)
+            }
+            if best.count >= maxScan {
+                break
+            }
+        }
+        return best.sorted { $0.activityAt > $1.activityAt }
+    }
+
+    public static func scanRecentFiles(maxScan: Int = 40, category: HistoryFileCategory = .documents) -> [String] {
+        scanRecentItems(maxScan: maxScan, category: category).map(\.path)
+    }
+
+    public static func scanRecentItems(maxScan: Int = 40, category: HistoryFileCategory = .documents) -> [RecentFileItem] {
+        guard maxScan > 0 else { return [] }
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
+        var best: [RecentFileItem] = []
+        var seen = Set<String>()
+
+        for window in fallbackWindows {
+            scanWindow(
+                home: home,
+                lastUsedDays: window.lastUsedDays,
+                modifiedDays: window.modifiedDays,
+                category: category,
+                into: &best,
+                seen: &seen,
+                maxScan: maxScan,
+                fm: fm
+            )
+            if best.count >= maxScan {
+                break
+            }
+        }
+        return best.sorted { $0.activityAt > $1.activityAt }
+    }
+
+    private static func scanWindow(
+        home: String,
+        lastUsedDays: Int,
+        modifiedDays: Int,
+        category: HistoryFileCategory,
+        into best: inout [RecentFileItem],
+        seen: inout Set<String>,
+        maxScan: Int,
+        fm: FileManager
+    ) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
         process.arguments = [
             "-onlyin", home,
-            "(kMDItemLastUsedDate >= $time.today(-30) || kMDItemFSContentChangeDate >= $time.today(-14)) && kMDItemContentTypeTree == 'public.content'"
+            "(kMDItemLastUsedDate >= $time.today(-\(lastUsedDays)) || kMDItemFSContentChangeDate >= $time.today(-\(modifiedDays))) && kMDItemContentTypeTree == 'public.content'"
         ]
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -51,18 +217,16 @@ public enum RecentHistoryService {
             try process.run()
         } catch {
             handle.readabilityHandler = nil
-            return []
+            return
         }
 
-        var best: [(path: String, time: TimeInterval)] = []
-        var seen = Set<String>()
         var remainder = Data()
         let deadline = Date().addingTimeInterval(spotlightTimeout)
         while Date() < deadline {
             let (chunk, ended) = buffer.pull()
             if !chunk.isEmpty {
                 remainder.append(chunk)
-                consume(&remainder, into: &best, seen: &seen, maxScan: maxScan, fm: fm)
+                consume(&remainder, into: &best, seen: &seen, maxScan: maxScan, category: category, fm: fm)
             }
             if ended { break }
             Thread.sleep(forTimeInterval: 0.02)
@@ -78,16 +242,16 @@ public enum RecentHistoryService {
         }
         if !remainder.isEmpty {
             remainder.append(0x0A)
-            consume(&remainder, into: &best, seen: &seen, maxScan: maxScan, fm: fm)
+            consume(&remainder, into: &best, seen: &seen, maxScan: maxScan, category: category, fm: fm)
         }
-        return best.sorted { $0.time > $1.time }.map(\.path)
     }
 
     private static func consume(
         _ buffer: inout Data,
-        into best: inout [(path: String, time: TimeInterval)],
+        into best: inout [RecentFileItem],
         seen: inout Set<String>,
         maxScan: Int,
+        category: HistoryFileCategory,
         fm: FileManager
     ) {
         let newline: UInt8 = 0x0A
@@ -96,34 +260,48 @@ public enum RecentHistoryService {
             buffer.removeSubrange(...split)
             guard let line = String(data: lineData, encoding: .utf8) else { continue }
             let path = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard accept(path), seen.insert(path).inserted else { continue }
+            guard accept(path, category: category), seen.insert(path).inserted else { continue }
             guard let attrs = try? fm.attributesOfItem(atPath: path),
                   (attrs[.type] as? FileAttributeType) == .typeRegular,
                   let modified = attrs[.modificationDate] as? Date else { continue }
-            consider(path, time: modified.timeIntervalSince1970, best: &best, limit: maxScan)
+            let lastUsed = spotlightLastUsedDate(atPath: path)
+            let item = RecentFileItem(
+                path: path,
+                lastUsedAt: lastUsed,
+                modifiedAt: modified.timeIntervalSince1970
+            )
+            consider(item, best: &best, limit: maxScan)
         }
     }
 
-    private static func accept(_ path: String) -> Bool {
+    private static func spotlightLastUsedDate(atPath path: String) -> TimeInterval? {
+        guard let item = MDItemCreate(kCFAllocatorDefault, path as CFString),
+              let date = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date else {
+            return nil
+        }
+        return date.timeIntervalSince1970
+    }
+
+    private static func accept(_ path: String, category: HistoryFileCategory = .all) -> Bool {
         if path.isEmpty || excludeParts.contains(where: { path.contains($0) }) { return false }
         let name = (path as NSString).lastPathComponent
-        return !name.hasPrefix("~") && !name.hasPrefix(".")
+        guard !name.hasPrefix("~") && !name.hasPrefix(".") else { return false }
+        return category.matches(path: path)
     }
 
     private static func consider(
-        _ path: String,
-        time: TimeInterval,
-        best: inout [(path: String, time: TimeInterval)],
+        _ item: RecentFileItem,
+        best: inout [RecentFileItem],
         limit: Int
     ) {
         guard limit > 0 else { return }
         if best.count < limit {
-            best.append((path, time))
+            best.append(item)
             return
         }
-        guard let oldest = best.enumerated().min(by: { $0.element.time < $1.element.time }),
-              time > oldest.element.time else { return }
-        best[oldest.offset] = (path, time)
+        guard let oldest = best.enumerated().min(by: { $0.element.activityAt < $1.element.activityAt }),
+              item.activityAt > oldest.element.activityAt else { return }
+        best[oldest.offset] = item
     }
 }
 

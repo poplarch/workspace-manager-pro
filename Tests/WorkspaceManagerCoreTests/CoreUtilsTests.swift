@@ -80,8 +80,8 @@ enum CoreUtilsTests {
         print("  [PASS] theme_schedule")
 
         // 4. Version & History workspace name suggester
-        expectEqual(APP_VERSION, "1.2.5", "APP_VERSION is 1.2.5")
-        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.2.5", "Latest changelog is 1.2.5")
+        expectEqual(APP_VERSION, "1.2.6", "APP_VERSION is 1.2.6")
+        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.2.6", "Latest changelog is 1.2.6")
         let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
         let df = DateFormatter()
         df.dateFormat = "MMdd"
@@ -301,6 +301,84 @@ enum CoreUtilsTests {
 
         expectEqual(HistoryScanGeneration.shouldPublish(scan: 1, current: 2), false, "an older scan is not published")
         expectEqual(HistoryScanGeneration.shouldPublish(scan: 2, current: 2), true, "the latest scan is published")
+
+        // Fallback window expansion & max(lastUsedAt, modifiedAt) ranking
+        var fetchedWindows: [Int] = []
+        let fallbackItems = RecentHistoryService.assembleWithFallback(
+            windows: [(30, 14), (90, 90), (180, 180)],
+            maxScan: 3,
+            fetchLines: { lastUsedDays, _ in
+                fetchedWindows.append(lastUsedDays)
+                switch lastUsedDays {
+                case 30: return ["/work/old_mod_new_open.epub", "/work/recent_mod.txt"]
+                case 90: return ["/work/recent_mod.txt", "/work/older.pdf"]
+                case 180: return ["/work/should_not_fetch.txt"]
+                default: return []
+                }
+            },
+            isFile: { _ in true },
+            modificationTime: { path in
+                switch path {
+                case "/work/old_mod_new_open.epub": return 10.0
+                case "/work/recent_mod.txt": return 50.0
+                case "/work/older.pdf": return 40.0
+                default: return 0
+                }
+            },
+            lastUsedTime: { path in
+                switch path {
+                case "/work/old_mod_new_open.epub": return 90.0
+                case "/work/recent_mod.txt": return nil
+                case "/work/older.pdf": return 20.0
+                default: return nil
+                }
+            }
+        )
+        expectEqual(fetchedWindows, [30, 90], "stops expanding once maxScan is reached")
+        expectEqual(
+            fallbackItems.map(\.path),
+            ["/work/old_mod_new_open.epub", "/work/recent_mod.txt", "/work/older.pdf"],
+            "ranks by max(lastUsedAt, modifiedAt) and falls back to modifiedAt when lastUsedAt is nil"
+        )
+        expectEqual(fallbackItems[0].activityAt, 90.0, "activityAt uses newer lastUsedAt")
+        expectEqual(fallbackItems[1].activityAt, 50.0, "activityAt falls back to modifiedAt")
+        expectEqual(fallbackItems[2].activityAt, 40.0, "activityAt keeps newer modifiedAt over older lastUsedAt")
+
+        try? withTempDir { tmp in
+            let sample = tmp.appendingPathComponent("note.txt")
+            try Data("hi".utf8).write(to: sample)
+            let overrideTs: TimeInterval = 1_700_000_000
+            let defaultEntry = FileEntry.fromPath(sample.path)
+            let activityEntry = FileEntry.fromPath(sample.path, displayTimeOverride: overrideTs)
+            expectEqual(activityEntry.mtime, overrideTs, "displayTimeOverride sets history mtime")
+            expect(defaultEntry.timeStr != activityEntry.timeStr, "default workspace entry keeps file modification time")
+        }
+
+        // HistoryFileCategory classification & filter-before-limit contract
+        expect(HistoryFileCategory.documents.matches(path: "/Users/a/report.pdf"), "pdf is document")
+        expect(HistoryFileCategory.documents.matches(path: "/Users/a/spec.docx"), "docx is document")
+        expect(HistoryFileCategory.documents.matches(path: "/Users/a/book.epub"), "epub is document")
+        expect(HistoryFileCategory.documents.matches(path: "/Users/a/notes.md"), "md is document")
+        expect(HistoryFileCategory.documents.matches(path: "/Users/a/todo.txt"), "txt is document")
+        expect(!HistoryFileCategory.documents.matches(path: "/Users/a/Main.java"), "java excluded from documents")
+        expect(!HistoryFileCategory.documents.matches(path: "/Users/a/config.yaml"), "yaml excluded from documents")
+        expect(HistoryFileCategory.media.matches(path: "/Users/a/photo.heic"), "heic is media")
+        expect(HistoryFileCategory.media.matches(path: "/Users/a/clip.mp4"), "mp4 is media")
+        expect(HistoryFileCategory.code.matches(path: "/Users/a/app.yaml"), "yaml is code/config")
+        expect(HistoryFileCategory.code.matches(path: "/Users/a/server.log"), "log is code/config")
+        expect(HistoryFileCategory.code.matches(path: "/Users/a/Dockerfile"), "Dockerfile is code")
+        expect(HistoryFileCategory.all.matches(path: "/Users/a/anything.bin"), "all accepts everything")
+
+        let docFiltered = RecentHistoryService.assembleWithFallback(
+            windows: [(30, 14)],
+            maxScan: 2,
+            category: .documents,
+            fetchLines: { _, _ in ["/work/A.java", "/work/cfg.yaml", "/work/a.pdf", "/work/b.docx"] },
+            isFile: { _ in true },
+            modificationTime: { _ in 10.0 },
+            lastUsedTime: { _ in nil }
+        )
+        expectEqual(docFiltered.map(\.path), ["/work/a.pdf", "/work/b.docx"], "category filters before counting toward maxScan")
 
         let sleeper = Process()
         sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")

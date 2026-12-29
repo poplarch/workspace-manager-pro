@@ -89,21 +89,31 @@ extension AppState {
 
     // MARK: - Recent History
 
+    func setHistoryCategory(_ category: HistoryFileCategory) {
+        guard historyCategory != category else { return }
+        historyCategory = category
+        UserDefaults.standard.set(category.rawValue, forKey: "WorkspaceManagerPro.historyCategory")
+        refreshHistoryTab(silent: true)
+    }
+
     func refreshHistoryTab(silent: Bool = false) {
         historyScanGeneration += 1
         let generation = historyScanGeneration
         historyScanInFlight = true
         let maxScan = max(10, repo.config.maxScanFiles)
+        let category = historyCategory
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let paths = RecentHistoryService.scanRecentFiles(maxScan: maxScan)
+            let items = RecentHistoryService.scanRecentItems(maxScan: maxScan, category: category)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard HistoryScanGeneration.shouldPublish(scan: generation, current: self.historyScanGeneration) else { return }
                 self.historyScanInFlight = false
-                self.historyEntries = paths.map { FileEntry.fromPath($0, note: self.repo.getNote(for: $0)) }
+                self.historyEntries = items.map {
+                    FileEntry.fromPath($0.path, note: self.repo.getNote(for: $0.path), displayTimeOverride: $0.activityAt)
+                }
                 self.filterHistory()
                 if !silent {
-                    self.statusMessage = "已刷新最近历史（\(self.historyEntries.count) 项）"
+                    self.statusMessage = "已刷新最近历史（\(category.displayName) · \(self.historyEntries.count) 项）"
                 }
             }
         }
@@ -137,7 +147,7 @@ extension AppState {
             return
         }
         if historyScanInFlight { return }
-        let paths = RecentHistoryService.scanRecentFiles(maxScan: max(10, repo.config.maxScanFiles))
+        let paths = RecentHistoryService.scanRecentFiles(maxScan: max(10, repo.config.maxScanFiles), category: historyCategory)
         if !paths.isEmpty {
             repo.saveFileList(url: repo.autosaveFile, paths: paths)
         }

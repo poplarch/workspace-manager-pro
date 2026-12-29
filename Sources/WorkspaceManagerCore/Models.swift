@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.5"
+public let APP_VERSION = "1.2.6"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,14 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.6",
+        date: "2026-12-29",
+        items: [
+            "最近历史智能补齐与最近活动排序：不足扫描上限时自动按 -30/-14 → -90 → -180 → -365 天阶梯放宽窗口，并按最近活动时间（max(最后打开时间, 修改时间)）降序排列；时间列标题同步调整为「最近活动」，单个工作区仍保留「修改时间」。",
+            "最近历史顶栏新增分类切换胶囊（文档 / 媒体 / 代码 / 全部）：默认选中「文档」并记忆上次选择，先按类型过滤再计入扫描上限，避免项目源码与配置文件挤占文档展示名额。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.5",
         date: "2026-12-29",
@@ -181,7 +189,11 @@ public struct FileEntry: Identifiable, Hashable {
     public let pathBlob: String
     public var noteBlob: String
 
-    public static func fromPath(_ rawPath: String, note: String = "") -> FileEntry {
+    public static func fromPath(
+        _ rawPath: String,
+        note: String = "",
+        displayTimeOverride: TimeInterval? = nil
+    ) -> FileEntry {
         let path = cleanImportedPath(rawPath)
         let url = URL(fileURLWithPath: path)
         let name = url.lastPathComponent.isEmpty ? path : url.lastPathComponent
@@ -219,6 +231,9 @@ public struct FileEntry: Identifiable, Hashable {
                     sizeStr = "<文件夹>"
                 } else {
                     sizeStr = formatFileSize(sizeBytes)
+                }
+                if let override = displayTimeOverride {
+                    mtime = override
                 }
                 let dateFormatter = DateFormatter()
                 dateFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"

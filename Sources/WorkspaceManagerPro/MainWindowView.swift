@@ -570,6 +570,36 @@ struct MainWindowView: View {
                     .help("按分类限流顺序恢复最近文档 (⌘R)")
             }
 
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    ForEach(HistoryFileCategory.allCases) { category in
+                        let active = state.historyCategory == category
+                        Button(category.displayName) {
+                            state.setHistoryCategory(category)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: max(11, state.fontSize - 2), weight: active ? .semibold : .regular))
+                        .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(active ? Color(hex: pal.accentTint) : Color.clear)
+                        .cornerRadius(5)
+                        .help(category.summary)
+                    }
+                }
+                .padding(2)
+                .background(Color(hex: pal.bgElevated))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                .cornerRadius(6)
+
+                Text(state.historyCategory.summary)
+                    .font(.system(size: max(11, state.fontSize - 2.5)))
+                    .foregroundColor(Color(hex: pal.textMuted))
+                    .lineLimit(1)
+
+                Spacer()
+            }
+
             FileTableView(
                 entries: state.filteredHistoryEntries,
                 selectedPaths: $state.selectedHistoryPaths,

@@ -230,7 +230,13 @@ final class UpdateController: NSObject, ObservableObject {
                     workDir: workDir
                 )
                 DispatchQueue.main.async {
-                    NSApp.terminate(nil)
+                    self?.showUpdateSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        NSApp.terminate(nil)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                        exit(0)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -340,6 +346,18 @@ final class UpdateController: NSObject, ObservableObject {
         rm -rf \(q(targetAppURL.path)) && ditto \(q(stagedAppURL.path)) \(q(targetAppURL.path))
         """
 
+        let waitAndEnsureExit = """
+        waited=0
+        while kill -0 \(pid) 2>/dev/null; do
+          sleep 0.2
+          waited=$((waited + 1))
+          if [ "$waited" -ge 25 ]; then
+            kill -9 \(pid) 2>/dev/null || true
+            break
+          fi
+        done
+        """
+
         let scriptContent: String
         if needsAdmin {
             let escapedForAppleScript = installCmd
@@ -347,18 +365,14 @@ final class UpdateController: NSObject, ObservableObject {
                 .replacingOccurrences(of: "\"", with: "\\\"")
             scriptContent = """
             #!/bin/sh
-            while kill -0 \(pid) 2>/dev/null; do
-              sleep 0.2
-            done
+            \(waitAndEnsureExit)
             /usr/bin/osascript -e "do shell script \\"\(escapedForAppleScript)\\" with administrator privileges" && /usr/bin/open \(q(targetAppURL.path))
             rm -rf \(q(workDir.path))
             """
         } else {
             scriptContent = """
             #!/bin/sh
-            while kill -0 \(pid) 2>/dev/null; do
-              sleep 0.2
-            done
+            \(waitAndEnsureExit)
             \(installCmd) && /usr/bin/open \(q(targetAppURL.path))
             rm -rf \(q(workDir.path))
             """

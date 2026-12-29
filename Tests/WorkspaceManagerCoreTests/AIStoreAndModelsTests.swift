@@ -72,6 +72,16 @@ enum AIStoreAndModelsTests {
             store.deleteSession(id: session.id)
             expectEqual(store.loadSessions().count, 0, "deleteSession removes file")
             expect(FileManager.default.fileExists(atPath: brokenURL.path), "deleteSession does not remove an unrelated json file")
+
+            let now: TimeInterval = 1_800_000_000
+            let active = AIChatSession(title: "Active")
+            let recentDeleted = AIChatSession(title: "Recent Trash", deletedAt: now - 2 * 86400)
+            let expiredDeleted = AIChatSession(title: "Expired Trash", deletedAt: now - 8 * 86400)
+            let part = AISessionTrashHelper.partition([active, recentDeleted, expiredDeleted], now: now)
+            expectEqual(part.active.map(\.title), ["Active"], "active sessions partitioned")
+            expectEqual(part.trashed.map(\.title), ["Recent Trash"], "trashed sessions within 7 days")
+            expectEqual(part.expired.map(\.title), ["Expired Trash"], "expired sessions over 7 days")
+            expectEqual(AISessionTrashHelper.remainingDays(deletedAt: now - 2 * 86400, now: now), 5, "remaining days computed")
             print("  [PASS] ai_session_store_and_models")
         }
 

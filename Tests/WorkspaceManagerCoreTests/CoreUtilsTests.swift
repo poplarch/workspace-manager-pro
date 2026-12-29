@@ -80,8 +80,8 @@ enum CoreUtilsTests {
         print("  [PASS] theme_schedule")
 
         // 4. Version & History workspace name suggester
-        expectEqual(APP_VERSION, "1.2.4", "APP_VERSION is 1.2.4")
-        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.2.4", "Latest changelog is 1.2.4")
+        expectEqual(APP_VERSION, "1.2.5", "APP_VERSION is 1.2.5")
+        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.2.5", "Latest changelog is 1.2.5")
         let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
         let df = DateFormatter()
         df.dateFormat = "MMdd"
@@ -117,6 +117,38 @@ enum CoreUtilsTests {
             "dominant folder workspace name"
         )
         print("  [PASS] history_workspace_name_suggester")
+
+        // 5. SemanticVersion & GitHubReleaseParser
+        expectEqual(SemanticVersion.isNewer("v1.2.5", than: "1.2.4"), true, "patch bump newer")
+        expectEqual(SemanticVersion.isNewer("1.3.0", than: "v1.2.9"), true, "minor bump newer")
+        expectEqual(SemanticVersion.isNewer("2.0", than: "1.9.9"), true, "major bump newer")
+        expectEqual(SemanticVersion.isNewer("v1.2.4", than: "1.2.4"), false, "same version not newer")
+        expectEqual(SemanticVersion.isNewer("1.2.3", than: "1.2.4"), false, "older version not newer")
+
+        let releaseJSON = """
+        {
+          "tag_name": "v1.2.5",
+          "name": "v1.2.5 Release",
+          "body": "- 修复问题\\n- 新增自动更新",
+          "published_at": "2026-12-29T06:00:00Z",
+          "html_url": "https://github.com/poplarch/workspace-manager-pro/releases/tag/v1.2.5",
+          "draft": false,
+          "prerelease": false,
+          "assets": [
+            {
+              "name": "WorkspaceManagerPro-v1.2.5-macOS-universal.dmg",
+              "size": 6916438,
+              "browser_download_url": "https://github.com/poplarch/workspace-manager-pro/releases/download/v1.2.5/WorkspaceManagerPro-v1.2.5-macOS-universal.dmg"
+            }
+          ]
+        }
+        """
+        let parsedRel = try GitHubReleaseParser.parseLatestRelease(data: Data(releaseJSON.utf8))
+        expectEqual(parsedRel.version, "1.2.5", "parsed release version")
+        expectEqual(parsedRel.dmgAssetName, "WorkspaceManagerPro-v1.2.5-macOS-universal.dmg", "parsed dmg asset name")
+        expectEqual(parsedRel.dmgSizeBytes, 6916438, "parsed dmg size")
+        print("  [PASS] updater_version_and_release_parser")
+
         try allPrefixFilter()
     }
 
@@ -293,5 +325,26 @@ enum CoreUtilsTests {
         expectEqual(BatchOpen.confirmation(validCount: 8, skipBatchConfirm: false), .proceed, "8 files do not need the batch confirm")
         expectEqual(BatchOpen.confirmation(validCount: 8, skipBatchConfirm: true), .proceed, "8 files do not record a skipped confirm")
         print("  [PASS] batch_open_confirm")
+
+        // AISessionSearchHelper contracts
+        let msg1 = AIMessage(role: .user, content: "如何修复 Fake-IP 环回问题？")
+        let msg2 = AIMessage(role: .assistant, content: "请在 dns.fake-ip-filter 中排除机场域名，并检查 fake 参数。")
+        let msg3 = AIMessage(role: .user, content: "ISO 8583 报文解析说明")
+        let s1 = AIChatSession(title: "Clash 规则排查", isArchived: false, messages: [msg1, msg2])
+        let s2 = AIChatSession(title: "Fake-IP 专项", isArchived: true, messages: [msg3])
+
+        let hits = AISessionSearchHelper.searchSessions([s1, s2], query: "fake")
+        expectEqual(hits.count, 2, "searchSessions finds both title and content matches")
+        expectEqual(hits.first?.session.id, s2.id, "title match ranks ahead of content-only match")
+        expectEqual(hits.last?.matchedMessageId, msg2.id, "content match picks newest matching message")
+        expectEqual(hits.last?.matchCount, 3, "counts all occurrences in session messages")
+        expect(hits.last?.snippet?.contains("fake") == true, "snippet includes matched keyword")
+
+        let msgMatches = AISessionSearchHelper.findMessageMatches(in: [msg1, msg2], query: "fake")
+        expectEqual(msgMatches.count, 3, "findMessageMatches returns one entry per occurrence")
+        expectEqual(msgMatches[0].messageId, msg1.id, "first match in msg1")
+        expectEqual(msgMatches[1].messageId, msg2.id, "second match in msg2")
+        expectEqual(msgMatches[2].messageId, msg2.id, "third match in msg2")
+        print("  [PASS] ai_session_search")
     }
 }

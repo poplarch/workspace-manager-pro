@@ -29,7 +29,14 @@ extension AIAssistantView {
         .cornerRadius(10)
     }
 
-    func messageRow(_ msg: AIMessage, isLastMessage: Bool, pal: ThemePalette) -> some View {
+    func messageRow(
+        _ msg: AIMessage,
+        isLastMessage: Bool,
+        pal: ThemePalette,
+        searchQuery: String = "",
+        isFindActive: Bool = false,
+        activeOccurrenceIndex: Int? = nil
+    ) -> some View {
         AIMessageRow(
             msg: msg,
             isLastMessage: isLastMessage,
@@ -38,6 +45,9 @@ extension AIAssistantView {
             followUpSuggestions: ai.followUpSuggestions,
             fontSize: state.fontSize,
             pal: pal,
+            searchQuery: searchQuery,
+            isFindActive: isFindActive,
+            activeOccurrenceIndex: activeOccurrenceIndex,
             onDelete: { ai.deleteMessage($0) },
             onRegenerate: { ai.regenerateLastResponse() },
             onApplySuggestion: { question, sendNow in
@@ -61,6 +71,9 @@ private struct AIMessageRow: View, Equatable {
     let followUpSuggestions: [String]
     let fontSize: CGFloat
     let pal: ThemePalette
+    let searchQuery: String
+    let isFindActive: Bool
+    let activeOccurrenceIndex: Int?
     let onDelete: (UUID) -> Void
     let onRegenerate: () -> Void
     let onApplySuggestion: (String, Bool) -> Void
@@ -73,6 +86,9 @@ private struct AIMessageRow: View, Equatable {
             && lhs.followUpSuggestions == rhs.followUpSuggestions
             && lhs.fontSize == rhs.fontSize
             && lhs.pal == rhs.pal
+            && lhs.searchQuery == rhs.searchQuery
+            && lhs.isFindActive == rhs.isFindActive
+            && lhs.activeOccurrenceIndex == rhs.activeOccurrenceIndex
     }
 
     var body: some View {
@@ -81,18 +97,48 @@ private struct AIMessageRow: View, Equatable {
                 if !msg.attachments.isEmpty {
                     FlowWrapChips(attachments: msg.attachments, pal: pal, fontSize: fontSize, removable: false) { _ in }
                 }
-                Text(msg.content)
-                    .font(.system(size: fontSize))
-                    .foregroundColor(Color(hex: pal.textStrong))
+                let userAttr: AttributedString = {
+                    var attr = AttributedString(msg.content)
+                    attr.font = .system(size: fontSize)
+                    attr.foregroundColor = Color(hex: pal.textStrong)
+                    return MarkdownTextView.applySearchHighlight(
+                        attr,
+                        query: searchQuery,
+                        isDark: pal.isDark,
+                        activeOccurrenceIndex: activeOccurrenceIndex
+                    )
+                }()
+                Text(userAttr)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(Color(hex: pal.accentTint))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color(hex: pal.accent).opacity(pal.isDark ? 0.45 : 0.30), lineWidth: 1)
+                            .stroke(
+                                isFindActive ? Color(hex: "#F59E0B") : Color(hex: pal.accent).opacity(pal.isDark ? 0.45 : 0.30),
+                                lineWidth: isFindActive ? 1.5 : 1
+                            )
                     )
                     .cornerRadius(10)
+                    .background(
+                        Group {
+                            if isFindActive, let occ = activeOccurrenceIndex {
+                                let frac = MarkdownTextView.occurrenceFraction(of: searchQuery, in: msg.content, occurrenceIndex: occ) ?? 0.5
+                                GeometryReader { geo in
+                                    let frame = geo.frame(in: .named("AI_CHAT_VSTACK"))
+                                    Color.clear.preference(
+                                        key: ActiveFindMatchYPreferenceKey.self,
+                                        value: ActiveFindMatchAnchor(
+                                            messageId: msg.id,
+                                            occurrenceIndex: occ,
+                                            y: frame.minY + frame.height * frac
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    )
                     .overlay(
                         RightClickMenuOverlay {
                             let menu = NSMenu()
@@ -169,7 +215,10 @@ private struct AIMessageRow: View, Equatable {
                         text: msg.content,
                         palette: pal,
                         fontSize: fontSize,
-                        textColorHex: pal.isDark ? nil : "#2B3038"
+                        textColorHex: pal.isDark ? nil : "#2B3038",
+                        searchQuery: searchQuery,
+                        activeOccurrenceIndex: activeOccurrenceIndex,
+                        messageId: msg.id
                     )
                 }
 
@@ -264,7 +313,7 @@ private struct AIMessageRow: View, Equatable {
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(hex: pal.isDark ? pal.bgCard : "#FBFBF8"))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(isFindActive ? Color(hex: "#F59E0B") : Color(hex: pal.borderLight), lineWidth: isFindActive ? 1.5 : 1))
             .cornerRadius(10)
             .overlay(
                 RightClickMenuOverlay {

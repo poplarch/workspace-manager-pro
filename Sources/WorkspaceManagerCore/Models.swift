@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.4"
+public let APP_VERSION = "1.2.5"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,16 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.5",
+        date: "2026-12-29",
+        items: [
+            "新增 GitHub Releases 自动检查更新：支持定时或手动检查新版本、展示更新日志，并在应用内一键下载覆盖安装当前位置。",
+            "新增 AI 会话 7 天回收站（「最近删除」）：删除会话直接进入最近删除列表，支持 ⌘Z 立即恢复或 7 天内随时还原，彻底删除与清空全部需二次确认（清空后自动切回主界面）。",
+            "新增 AI 会话全局搜索（⌘K / 侧边栏 🔍）：支持按标题、正文与附件检索全部活动与已归档会话，支持方向键 ↑/↓ 与鼠标悬停切换焦点、Enter 直达首处匹配消息、Esc 隐藏浮层。",
+            "新增单会话正文查找（⌘F / 顶部 🔍）：显示 1/N 匹配计数与上下跳转，其余匹配项柔和黄底高亮、当前焦点项橙色高对比高亮并平滑滚动到可视区中上方（不遮挡），Esc 关闭。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.4",
         date: "2026-12-28",

@@ -11,15 +11,23 @@ struct CodeBlockCardView: View {
     let code: String
     let palette: ThemePalette
     let fontSize: CGFloat
+    var searchQuery: String = ""
+    var activeOccurrenceIndex: Int? = nil
 
     @StateObject private var local = CodeBlockLocalState()
 
     var body: some View {
-        let highlighted = CodeSyntaxHighlighter.highlight(
+        let baseHighlighted = CodeSyntaxHighlighter.highlight(
             code,
             language: language,
             fontSize: max(11.5, fontSize - 1.5),
             isDark: palette.isDark
+        )
+        let highlighted = MarkdownTextView.applySearchHighlight(
+            baseHighlighted,
+            query: searchQuery,
+            isDark: palette.isDark,
+            activeOccurrenceIndex: activeOccurrenceIndex
         )
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {

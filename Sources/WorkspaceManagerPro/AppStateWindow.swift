@@ -81,7 +81,16 @@ extension AppState {
     }
 
     func focusSearch() {
-        focusFilterTrigger += 1
+        if activeTab == .ai {
+            aiFindBarVisible = true
+            aiFindFocusTrigger += 1
+        } else {
+            focusFilterTrigger += 1
+        }
+    }
+
+    func openAIGlobalSearch() {
+        showAIGlobalSearch = true
     }
 
     func focusWorkspaceTable() {
@@ -116,6 +125,14 @@ extension AppState {
     }
 
     func handleEscapeKey() {
+        if showAIGlobalSearch {
+            showAIGlobalSearch = false
+            return
+        }
+        if activeTab == .ai && aiFindBarVisible {
+            aiFindBarVisible = false
+            return
+        }
         if QuickLookCoordinator.shared.isVisible {
             QuickLookCoordinator.shared.closeIfVisible()
             mainWindow?.makeKeyAndOrderFront(nil)

@@ -39,7 +39,8 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 - **Effortless context**: Drag and drop files or images anywhere in the chat, or paste screenshots with `⌘V`. Images and PDFs are sent to the provider you are using.
 - **Read links beside the chat**: Links in answers and citations open in a right-hand preview, mobile layout by default, with a desktop switch and an option to open in the system browser. The conversation column makes room while the preview is open.
 - **Long sessions**: A question rail stays on the left. Switching history does not reparse unchanged messages. Crossing providers can attach a summary or switch directly.
-- **Rich rendering**: Mermaid diagrams, KaTeX math, highlighted code, video cards, and follow-up suggestions. Gemini and Grok secrets stay in the login keychain, not in session files.
+- **Global search, in-chat find & 7-day Trash**: Press `⌘K` to search across all AI session titles, messages, and attachments and jump straight to the first match; press `⌘F` inside a session for `1/N` orange active-match highlighting; deleted sessions move to a 7-day "Recently Deleted" list with instant `⌘Z` undo.
+- **Rich rendering & updates**: Mermaid diagrams, KaTeX math, highlighted code, video cards, and follow-up suggestions. Gemini and Grok secrets stay in the login keychain, not in session files. Built-in **GitHub Releases auto-updater** lets you download and overwrite-install new releases in one click.
 
 ### 5. Dual Themes & Keyboard-First Workflow
 - Built-in **GitHub Light** and **JetBrains IDEA Dark** themes with system-sync and scheduled auto-switching, plus live UI font scaling (12–20px).
@@ -92,6 +93,8 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 | | `Space` / `↩` / `⌘↩` | Quick Look / Open file / Reveal in Finder |
 | | `⌘S` / `⌫` / `⌘Z` | Save as new workspace / Remove entry / Undo |
 | **AI Chat** | `↩` / `⇧↩` | Send message / New line |
+| | `⌘K` / `⌘F` | Global AI session search / Find in current session (`Esc` closes) |
+| | `⌘Z` | Restore recently deleted AI session (from 7-day Trash) |
 | | `⌘V` / Drag & Drop | Paste or drop images/files anywhere as attachments |
 | | Click a link | Open a side preview (Esc closes it) |
 | | `⌘ + Click chip` | Send follow-up suggestion immediately (click to edit) |

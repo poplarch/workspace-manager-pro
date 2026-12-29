@@ -7,6 +7,8 @@ struct CalloutBlockView: View {
     let lines: [String]
     let palette: ThemePalette
     let fontSize: CGFloat
+    var searchQuery: String = ""
+    var activeOccurrenceIndex: Int? = nil
 
     var body: some View {
         let accent = Color(hex: kind.accentHex(isDark: palette.isDark))
@@ -28,7 +30,9 @@ struct CalloutBlockView: View {
                 MarkdownTextView(
                     text: bodyText,
                     palette: palette,
-                    fontSize: max(12.5, fontSize - 0.5)
+                    fontSize: max(12.5, fontSize - 0.5),
+                    searchQuery: searchQuery,
+                    activeOccurrenceIndex: activeOccurrenceIndex
                 )
             }
         }
@@ -61,6 +65,8 @@ struct CollapsibleMarkdownBlockView: View {
     let bodyMarkdown: String
     let palette: ThemePalette
     let fontSize: CGFloat
+    var searchQuery: String = ""
+    var activeOccurrenceIndex: Int? = nil
 
     @StateObject private var state = CollapsibleBlockState()
 
@@ -96,7 +102,8 @@ struct CollapsibleMarkdownBlockView: View {
                 MarkdownTextView(
                     text: bodyMarkdown,
                     palette: palette,
-                    fontSize: max(12.5, fontSize - 0.5)
+                    fontSize: max(12.5, fontSize - 0.5),
+                    searchQuery: searchQuery
                 )
                 .padding(12)
             }

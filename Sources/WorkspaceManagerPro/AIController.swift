@@ -10,6 +10,8 @@ final class AIController: ObservableObject, @unchecked Sendable {
     @Published var apiKey: String
     @Published var grokAPIKey: String
     @Published var sessions: [AIChatSession] = []
+    @Published var deletedSessions: [AIChatSession] = []
+    private var deletedSessionUndoStack: [UUID] = []
     @Published var activeSessionId: UUID?
     @Published var availableModels: [AIModelOption] = []
     @Published var grokModelIDs: [String] = []
@@ -117,7 +119,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
         self.grokAccountLabel = loaded.grokOAuth?.accountLabel ?? ""
         _ = SecretStore.retireGeminiKeyFiles(storageDir: secretDir, keychain: secretBundle, alreadyRead: loaded.geminiAPIKey)
         refreshGrokModelChoices()
-        self.sessions = store.loadSessions()
+        let partitioned = AISessionTrashHelper.partition(store.loadSessions())
+        self.sessions = partitioned.active
+        self.deletedSessions = partitioned.trashed
+        for expired in partitioned.expired {
+            store.deleteSession(id: expired.id)
+        }
         if let first = sessions.first(where: { !$0.isArchived }) ?? sessions.first {
             self.activeSessionId = first.id
             self.followUpSuggestions = first.followUpSuggestions
@@ -692,20 +699,87 @@ final class AIController: ObservableObject, @unchecked Sendable {
         store.saveSession(sessions[idx])
     }
 
-    func deleteSession(_ id: UUID) {
+    @discardableResult
+    func deleteSession(_ id: UUID) -> Bool {
         if renamingSessionId == id {
             renamingSessionId = nil
         }
         cancelStream(sessionId: id)
-        sessions.removeAll { $0.id == id }
-        store.deleteSession(id: id)
+        guard let idx = sessions.firstIndex(where: { $0.id == id }) else { return false }
+        var removed = sessions.remove(at: idx)
+        var movedToTrash = false
+        if removed.messages.isEmpty {
+            store.deleteSession(id: id)
+        } else {
+            removed.deletedAt = Date().timeIntervalSince1970
+            removed.isPinned = false
+            deletedSessions.insert(removed, at: 0)
+            deletedSessionUndoStack.removeAll { $0 == id }
+            deletedSessionUndoStack.append(id)
+            store.saveSession(removed)
+            movedToTrash = true
+        }
         if activeSessionId == id {
             if let first = sessions.first(where: { !$0.isArchived }) ?? sessions.first {
-                activeSessionId = first.id
+                selectSession(first.id)
             } else {
                 _ = createNewSession()
             }
             refreshStreamingFlag()
+        }
+        return movedToTrash
+    }
+
+    @discardableResult
+    func restoreDeletedSession(_ id: UUID) -> AIChatSession? {
+        guard let idx = deletedSessions.firstIndex(where: { $0.id == id }) else { return nil }
+        var restored = deletedSessions.remove(at: idx)
+        deletedSessionUndoStack.removeAll { $0 == id }
+        restored.deletedAt = nil
+        sessions.insert(restored, at: 0)
+        sortSessions()
+        store.saveSession(restored)
+        selectSession(restored.id)
+        return restored
+    }
+
+    @discardableResult
+    func undoLastDeletedSession() -> AIChatSession? {
+        purgeExpiredDeletedSessions()
+        while let candidate = deletedSessionUndoStack.popLast() {
+            if let restored = restoreDeletedSession(candidate) {
+                return restored
+            }
+        }
+        if let first = deletedSessions.first {
+            return restoreDeletedSession(first.id)
+        }
+        return nil
+    }
+
+    func permanentlyDeleteSession(_ id: UUID) {
+        deletedSessions.removeAll { $0.id == id }
+        deletedSessionUndoStack.removeAll { $0 == id }
+        store.deleteSession(id: id)
+    }
+
+    func emptyDeletedSessions() {
+        for s in deletedSessions {
+            store.deleteSession(id: s.id)
+        }
+        deletedSessions.removeAll()
+        deletedSessionUndoStack.removeAll()
+    }
+
+    func purgeExpiredDeletedSessions() {
+        let now = Date().timeIntervalSince1970
+        let partitioned = AISessionTrashHelper.partition(deletedSessions, now: now)
+        if !partitioned.expired.isEmpty {
+            for exp in partitioned.expired {
+                deletedSessionUndoStack.removeAll { $0 == exp.id }
+                store.deleteSession(id: exp.id)
+            }
+            deletedSessions = partitioned.trashed
         }
     }
 

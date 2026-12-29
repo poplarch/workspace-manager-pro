@@ -15,8 +15,8 @@ final class AIAssistantLocalState: ObservableObject {
     @Published var wideReadingMode: Bool = false
     @Published var autoScrollEnabled: Bool = false
     @Published var composerHeight: CGFloat = 24
-    @Published var sessionSearchText: String = ""
     @Published var archiveExpanded: Bool = false
+    @Published var showDeletedSessionsSheet: Bool = false
     @Published var activeQuestionIndex: Int? = nil
     @Published var hoveredQuestionIndex: Int? = nil
     @Published var hoveredGroupId: String? = nil
@@ -25,6 +25,9 @@ final class AIAssistantLocalState: ObservableObject {
     @Published var showJumpControls: Bool = false
     @Published var isHoveringJumpButtons: Bool = false
     @Published var hoveredJumpButton: String? = nil
+    @Published var activeFindMatchIndex: Int = 0
+    var pendingScrollToActiveFindMatch: Bool = false
+    var lastActiveFindMatchAnchor: ActiveFindMatchAnchor? = nil
     var jumpHideWorkItem: DispatchWorkItem? = nil
     var groupHoverHideWorkItem: DispatchWorkItem? = nil
     var questionMinYById: [UUID: CGFloat] = [:]
@@ -44,6 +47,7 @@ struct AIAssistantView: View {
     @StateObject var local = AIAssistantLocalState()
 
     @FocusState var composerFocused: Bool
+    @FocusState var findFieldFocused: Bool
 
     init(state: AppState) {
         self.state = state
@@ -185,6 +189,25 @@ struct AIAssistantView: View {
                 Spacer()
 
                 Button {
+                    if state.aiFindBarVisible {
+                        state.aiFindBarVisible = false
+                    } else {
+                        state.aiFindBarVisible = true
+                        state.aiFindFocusTrigger += 1
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(hex: state.aiFindBarVisible ? pal.accentText : pal.textSec))
+                        .frame(width: 26, height: 26)
+                        .background(Color(hex: state.aiFindBarVisible ? pal.accentTint : pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                        .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
+                .help("在当前会话中搜索 (⌘F)")
+
+                Button {
                     local.wideReadingMode.toggle()
                 } label: {
                     Image(systemName: local.wideReadingMode ? "arrow.right.and.line.vertical.and.arrow.left" : "arrow.left.and.line.vertical.and.arrow.right")
@@ -236,17 +259,40 @@ struct AIAssistantView: View {
             ScrollViewReader { proxy in
                 let questionTurns = buildQuestionTurns(from: session)
                 let railEntries = buildQuestionRailEntries(from: questionTurns)
-                ZStack {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            VStack(alignment: .leading, spacing: 14) {
-                                Color.clear.frame(height: 1).id("AI_TOP")
+                let activeFindQuery = state.aiFindBarVisible ? state.aiFindQuery.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                let findMatches = state.aiFindBarVisible ? AISessionSearchHelper.findMessageMatches(in: session?.messages ?? [], query: activeFindQuery) : []
+                let clampedFindIndex = findMatches.isEmpty ? 0 : min(max(0, local.activeFindMatchIndex), findMatches.count - 1)
+                let activeFindMessageId: UUID? = findMatches.isEmpty ? nil : findMatches[clampedFindIndex].messageId
+                let activeFindOccurrenceIndex: Int? = findMatches.isEmpty ? nil : findMatches[clampedFindIndex].occurrenceIndexInMessage
 
-                                if let s = session, !s.messages.isEmpty {
-                                    let lastId = s.messages.last?.id
-                                    ForEach(s.messages) { msg in
-                                        messageRow(msg, isLastMessage: msg.id == lastId, pal: pal)
+                VStack(spacing: 0) {
+                    if state.aiFindBarVisible {
+                        aiFindBar(
+                            matches: findMatches,
+                            activeIndex: clampedFindIndex,
+                            proxy: proxy,
+                            pal: pal
+                        )
+                    }
+
+                    ZStack {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            HStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                VStack(alignment: .leading, spacing: 14) {
+                                    Color.clear.frame(height: 1).id("AI_TOP")
+
+                                    if let s = session, !s.messages.isEmpty {
+                                        let lastId = s.messages.last?.id
+                                        ForEach(s.messages) { msg in
+                                            messageRow(
+                                                msg,
+                                                isLastMessage: msg.id == lastId,
+                                                pal: pal,
+                                                searchQuery: activeFindQuery,
+                                                isFindActive: msg.id == activeFindMessageId,
+                                                activeOccurrenceIndex: msg.id == activeFindMessageId ? activeFindOccurrenceIndex : nil
+                                            )
                                             .id(msg.id)
                                             .background(
                                                 Group {
@@ -285,6 +331,15 @@ struct AIAssistantView: View {
                             .coordinateSpace(name: "AI_CHAT_VSTACK")
                             .onPreferenceChange(QuestionOffsetsPreferenceKey.self) { offsets in
                                 local.questionMinYById = offsets
+                            }
+                            .onPreferenceChange(ActiveFindMatchYPreferenceKey.self) { anchor in
+                                local.lastActiveFindMatchAnchor = anchor
+                                guard local.pendingScrollToActiveFindMatch,
+                                      let anchor,
+                                      anchor.messageId == activeFindMessageId,
+                                      anchor.occurrenceIndex == activeFindOccurrenceIndex else { return }
+                                local.pendingScrollToActiveFindMatch = false
+                                scrollToExactFindMatchY(anchor.y)
                             }
                             .frame(maxWidth: local.wideReadingMode ? .infinity : 860, alignment: .leading)
                             Spacer(minLength: 0)
@@ -469,25 +524,79 @@ struct AIAssistantView: View {
                             .transition(.opacity)
                         }
                     }
+                    }
                 }
                 .id(ai.activeSessionId)
                 .onAppear {
                     local.lastRenderedSessionId = ai.activeSessionId
                     local.lastMessageCount = session?.messages.count ?? 0
-                    restoreOrScrollToBottom(sessionId: ai.activeSessionId, proxy: proxy)
+                    local.lastActiveFindMatchAnchor = nil
+                    if let jumpId = state.aiJumpToMessageId {
+                        jumpToSearchMessage(jumpId, matches: findMatches, proxy: proxy)
+                    } else {
+                        restoreOrScrollToBottom(sessionId: ai.activeSessionId, proxy: proxy)
+                    }
+                    if state.aiFindBarVisible {
+                        DispatchQueue.main.async { findFieldFocused = true }
+                    }
                 }
                 .onChange(of: ai.activeSessionId) { newId in
                     local.lastRenderedSessionId = newId
                     local.lastMessageCount = ai.activeSession?.messages.count ?? 0
+                    local.lastActiveFindMatchAnchor = nil
                     if local.activeQuestionIndex != nil { local.activeQuestionIndex = nil }
                     if local.hoveredQuestionIndex != nil { local.hoveredQuestionIndex = nil }
                     if local.hoveredGroupId != nil { local.hoveredGroupId = nil }
                     if local.showJumpControls { local.showJumpControls = false }
-                    if ai.activeSession?.messages.isEmpty ?? true {
-                        local.pendingBottomAnchorSessionId = nil
-                        pinChatScroll(to: 0)
+                    if let jumpId = state.aiJumpToMessageId {
+                        jumpToSearchMessage(jumpId, matches: findMatches, proxy: proxy)
+                    } else {
+                        if ai.activeSession?.messages.isEmpty ?? true {
+                            local.pendingBottomAnchorSessionId = nil
+                            pinChatScroll(to: 0)
+                        }
+                        restoreOrScrollToBottom(sessionId: newId, proxy: proxy)
                     }
-                    restoreOrScrollToBottom(sessionId: newId, proxy: proxy)
+                }
+                .onChange(of: state.aiJumpToMessageId) { jumpId in
+                    if let jumpId {
+                        jumpToSearchMessage(jumpId, matches: findMatches, proxy: proxy)
+                    }
+                }
+                .onChange(of: state.aiFindFocusTrigger) { _ in
+                    DispatchQueue.main.async { findFieldFocused = true }
+                }
+                .onChange(of: state.aiFindBarVisible) { visible in
+                    if visible {
+                        DispatchQueue.main.async { findFieldFocused = true }
+                    }
+                }
+                .onChange(of: state.aiFindQuery) { _ in
+                    local.activeFindMatchIndex = 0
+                    if state.aiFindBarVisible, state.aiJumpToMessageId == nil {
+                        let q = state.aiFindQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let updatedMatches = AISessionSearchHelper.findMessageMatches(in: ai.activeSession?.messages ?? [], query: q)
+                        if let first = updatedMatches.first {
+                            local.pendingBottomAnchorSessionId = nil
+                            local.pendingAnchorExpireWorkItem?.cancel()
+                            local.autoScrollEnabled = false
+                            local.pendingScrollToActiveFindMatch = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                                if local.pendingScrollToActiveFindMatch {
+                                    if let anchor = local.lastActiveFindMatchAnchor,
+                                       anchor.messageId == first.messageId,
+                                       anchor.occurrenceIndex == first.occurrenceIndexInMessage {
+                                        local.pendingScrollToActiveFindMatch = false
+                                        scrollToExactFindMatchY(anchor.y)
+                                    } else {
+                                        withAnimation(.easeOut(duration: 0.16)) {
+                                            proxy.scrollTo(first.messageId, anchor: .center)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 .onChange(of: session?.messages.last?.content) { _ in
                     if local.autoScrollEnabled {
@@ -585,6 +694,192 @@ struct AIAssistantView: View {
             DispatchQueue.main.async {
                 local.isRestoringScroll = false
             }
+        }
+    }
+
+    @ViewBuilder
+    private func aiFindBar(
+        matches: [AISessionMessageMatch],
+        activeIndex: Int,
+        proxy: ScrollViewProxy,
+        pal: ThemePalette
+    ) -> some View {
+        let trimmed = state.aiFindQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(hex: pal.textMuted))
+                TextField("在当前会话中搜索...", text: $state.aiFindQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: max(12, state.fontSize - 1)))
+                    .foregroundColor(Color(hex: pal.textStrong))
+                    .focused($findFieldFocused)
+                    .onSubmit {
+                        stepFindMatch(delta: 1, matches: matches, proxy: proxy)
+                    }
+                if !state.aiFindQuery.isEmpty {
+                    Button {
+                        state.aiFindQuery = ""
+                        local.activeFindMatchIndex = 0
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(Color(hex: pal.textMuted))
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空搜索词")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color(hex: pal.bgElevated))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color(hex: findFieldFocused ? pal.accent : pal.borderLight), lineWidth: findFieldFocused ? 1.5 : 1)
+            )
+            .cornerRadius(8)
+
+            if !trimmed.isEmpty {
+                Text(matches.isEmpty ? "0/0" : "\(activeIndex + 1)/\(matches.count)")
+                    .font(.system(size: max(11.5, state.fontSize - 1.5), weight: .medium))
+                    .monospacedDigit()
+                    .foregroundColor(Color(hex: matches.isEmpty ? pal.danger : pal.textSec))
+                    .frame(minWidth: 38, alignment: .trailing)
+            }
+
+            HStack(spacing: 2) {
+                Button {
+                    stepFindMatch(delta: -1, matches: matches, proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(hex: matches.isEmpty ? pal.textMuted : pal.textSec))
+                        .frame(width: 24, height: 24)
+                        .background(Color(hex: pal.bgElevated))
+                        .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
+                .disabled(matches.isEmpty)
+                .help("上一个匹配")
+
+                Button {
+                    stepFindMatch(delta: 1, matches: matches, proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(hex: matches.isEmpty ? pal.textMuted : pal.textSec))
+                        .frame(width: 24, height: 24)
+                        .background(Color(hex: pal.bgElevated))
+                        .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
+                .disabled(matches.isEmpty)
+                .help("下一个匹配 (Enter)")
+            }
+
+            Button {
+                state.aiFindBarVisible = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Color(hex: pal.textSec))
+                    .frame(width: 24, height: 24)
+                    .background(Color(hex: pal.bgElevated))
+                    .cornerRadius(6)
+            }
+            .buttonStyle(.plain)
+            .help("关闭搜索栏 (Esc)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color(hex: pal.bgCard))
+        .overlay(
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1),
+            alignment: .bottom
+        )
+    }
+
+    private func stepFindMatch(delta: Int, matches: [AISessionMessageMatch], proxy: ScrollViewProxy) {
+        guard !matches.isEmpty else { return }
+        let count = matches.count
+        let current = min(max(0, local.activeFindMatchIndex), count - 1)
+        let next = (current + delta + count) % count
+        local.activeFindMatchIndex = next
+        local.pendingBottomAnchorSessionId = nil
+        local.pendingAnchorExpireWorkItem?.cancel()
+        local.autoScrollEnabled = false
+        local.pendingScrollToActiveFindMatch = true
+        let target = matches[next]
+        if let anchor = local.lastActiveFindMatchAnchor,
+           anchor.messageId == target.messageId,
+           anchor.occurrenceIndex == target.occurrenceIndexInMessage {
+            local.pendingScrollToActiveFindMatch = false
+            scrollToExactFindMatchY(anchor.y)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                if local.pendingScrollToActiveFindMatch {
+                    if let anchor = local.lastActiveFindMatchAnchor,
+                       anchor.messageId == target.messageId,
+                       anchor.occurrenceIndex == target.occurrenceIndexInMessage {
+                        local.pendingScrollToActiveFindMatch = false
+                        scrollToExactFindMatchY(anchor.y)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            proxy.scrollTo(target.messageId, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func jumpToSearchMessage(_ jumpId: UUID, matches: [AISessionMessageMatch], proxy: ScrollViewProxy) {
+        local.pendingBottomAnchorSessionId = nil
+        local.pendingAnchorExpireWorkItem?.cancel()
+        local.autoScrollEnabled = false
+        let targetIdx = matches.firstIndex(where: { $0.messageId == jumpId }) ?? 0
+        local.activeFindMatchIndex = targetIdx
+        local.pendingScrollToActiveFindMatch = true
+        let targetOcc = targetIdx < matches.count ? matches[targetIdx].occurrenceIndexInMessage : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if let anchor = local.lastActiveFindMatchAnchor,
+               anchor.messageId == jumpId,
+               anchor.occurrenceIndex == targetOcc {
+                local.pendingScrollToActiveFindMatch = false
+                scrollToExactFindMatchY(anchor.y)
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(jumpId, anchor: .center)
+                }
+            }
+            if state.aiJumpToMessageId == jumpId {
+                state.aiJumpToMessageId = nil
+            }
+        }
+    }
+
+    private func scrollToExactFindMatchY(_ matchY: CGFloat, retryCount: Int = 0) {
+        DispatchQueue.main.async {
+            guard let sv = local.activeScrollView, let doc = sv.documentView else {
+                if retryCount < 4 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                        scrollToExactFindMatchY(matchY, retryCount: retryCount + 1)
+                    }
+                }
+                return
+            }
+            let visibleHeight = sv.contentView.bounds.height
+            let maxY = max(0, doc.bounds.height - visibleHeight)
+            let desiredY = min(max(0, matchY - visibleHeight * 0.38), maxY)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                sv.contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: desiredY))
+            }
+            sv.reflectScrolledClipView(sv.contentView)
         }
     }
 }

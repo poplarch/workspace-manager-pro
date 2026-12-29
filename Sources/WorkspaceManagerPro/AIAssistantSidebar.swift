@@ -6,9 +6,8 @@ import WorkspaceManagerCore
 extension AIAssistantView {
     @ViewBuilder
     func aiSidebarCard(pal: ThemePalette) -> some View {
-        let query = local.sessionSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let activeSessions = ai.sessions.filter { !$0.isArchived && sessionMatchesQuery($0, query: query) }
-        let archivedSessions = ai.sessions.filter { $0.isArchived && sessionMatchesQuery($0, query: query) }
+        let activeSessions = ai.sessions.filter { !$0.isArchived }
+        let archivedSessions = ai.sessions.filter { $0.isArchived }
         let anyActivePinned = activeSessions.contains(where: \.isPinned)
         let expandArchived = local.archiveExpanded
 
@@ -18,6 +17,18 @@ extension AIAssistantView {
                     .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
                     .foregroundColor(Color(hex: pal.textSec))
                 Spacer()
+                if state.showCommandHints {
+                    sessionShortcutKeycap("⌘K", pal: pal)
+                }
+                Button {
+                    state.openAIGlobalSearch()
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(Color(hex: pal.icon))
+                }
+                .buttonStyle(.plain)
+                .help("全局搜索 AI 会话 (⌘K)")
                 if state.showCommandHints {
                     sessionShortcutKeycap("⌘N", pal: pal)
                 }
@@ -33,38 +44,11 @@ extension AIAssistantView {
                 .help("新建对话 (⌘N)")
             }
 
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundColor(Color(hex: pal.textMuted))
-                TextField("搜索会话标题或内容...", text: $local.sessionSearchText)
-                    .textFieldStyle(.plain)
-                    .clearInputOnEscape($local.sessionSearchText)
-                    .font(.system(size: max(11.5, state.fontSize - 1.5)))
-                    .foregroundColor(Color(hex: pal.text))
-                if !local.sessionSearchText.isEmpty {
-                    Button {
-                        local.sessionSearchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundColor(Color(hex: pal.textMuted))
-                    }
-                    .buttonStyle(.plain)
-                    .help("清空搜索")
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color(hex: pal.bgElevated))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
-            .cornerRadius(6)
-
             ScrollViewReader { sidebarProxy in
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 2) {
                         if activeSessions.isEmpty && archivedSessions.isEmpty {
-                            Text(query.isEmpty ? "暂无会话" : "未找到匹配的会话")
+                            Text("暂无会话")
                                 .font(.system(size: max(11.5, state.fontSize - 1.5)))
                                 .foregroundColor(Color(hex: pal.textMuted))
                                 .frame(maxWidth: .infinity, alignment: .center)
@@ -116,13 +100,6 @@ extension AIAssistantView {
                     }
                     .padding(2)
                 }
-                .onChange(of: local.sessionSearchText) { text in
-                    let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !q.isEmpty && ai.sessions.contains(where: { $0.isArchived && sessionMatchesQuery($0, query: q) }) {
-                        local.archiveExpanded = true
-                        ai.showArchivedSessions = true
-                    }
-                }
                 .onChange(of: ai.highlightedSessionId) { id in
                     guard let id else { return }
                     sidebarProxy.scrollTo(id)
@@ -136,6 +113,37 @@ extension AIAssistantView {
             }
             .frame(minHeight: 0, maxHeight: .infinity)
             .clipped()
+
+            if !ai.deletedSessions.isEmpty {
+                Divider()
+                Button {
+                    ai.purgeExpiredDeletedSessions()
+                    local.showDeletedSessionsSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11))
+                            .foregroundColor(Color(hex: pal.textSec))
+                        Text("最近删除 (\(ai.deletedSessions.count))")
+                            .font(.system(size: max(11.5, state.fontSize - 1.5), weight: .medium))
+                            .foregroundColor(Color(hex: pal.textSec))
+                        Spacer()
+                        Text("7天保留")
+                            .font(.system(size: max(10, state.fontSize - 3)))
+                            .foregroundColor(Color(hex: pal.textMuted))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: pal.bgElevated).opacity(0.6))
+                    .cornerRadius(6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("查看最近删除的会话（支持 ⌘Z 恢复，7天后自动清理）")
+            }
+        }
+        .sheet(isPresented: $local.showDeletedSessionsSheet) {
+            RecentlyDeletedSessionsSheet(state: state, ai: ai, pal: pal)
         }
         .padding(12)
         .background(Color(hex: pal.bgCard))
@@ -144,18 +152,6 @@ extension AIAssistantView {
                 .stroke(Color(hex: pal.borderLight), lineWidth: 1)
         )
         .cornerRadius(12)
-    }
-
-    func sessionMatchesQuery(_ session: AIChatSession, query: String) -> Bool {
-        guard !query.isEmpty else { return true }
-        if session.title.localizedCaseInsensitiveContains(query) { return true }
-        if session.pendingAttachments.contains(where: { $0.name.localizedCaseInsensitiveContains(query) }) {
-            return true
-        }
-        return session.messages.contains { msg in
-            msg.content.localizedCaseInsensitiveContains(query)
-                || msg.attachments.contains(where: { $0.name.localizedCaseInsensitiveContains(query) })
-        }
     }
 
     @ViewBuilder
@@ -244,18 +240,12 @@ extension AIAssistantView {
                 })
                 menu.addItem(.separator())
                 menu.addItem(ActionMenuItem("删除对话", symbol: "trash") {
-                    if !session.messages.isEmpty {
-                        let alert = NSAlert()
-                        alert.messageText = "删除对话"
-                        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let name = title.isEmpty ? "这条对话" : "「\(title)」"
-                        alert.informativeText = "\(name) 删除后无法恢复。"
-                        alert.alertStyle = .warning
-                        alert.addButton(withTitle: "取消")
-                        alert.addButton(withTitle: "删除")
-                        guard alert.runModal() == .alertSecondButtonReturn else { return }
+                    let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let name = title.isEmpty ? "该对话" : "「\(title)」"
+                    let movedToTrash = ai.deleteSession(session.id)
+                    if movedToTrash {
+                        state.statusMessage = "已将\(name)移入最近删除，按 ⌘Z 可立即恢复"
                     }
-                    ai.deleteSession(session.id)
                 })
                 return menu
             }
@@ -310,4 +300,131 @@ private struct ArchiveHeaderButton: NSViewRepresentable {
 
 private final class ArchiveHeaderNSButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private struct RecentlyDeletedSessionsSheet: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var ai: AIController
+    let pal: ThemePalette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "trash.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundColor(Color(hex: pal.accent))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("最近删除的会话 (\(ai.deletedSessions.count))")
+                        .font(.system(size: state.fontSize + 2, weight: .semibold))
+                        .foregroundColor(Color(hex: pal.textStrong))
+                    Text("删除的会话将在 7 天后自动永久清理，期间可随时恢复或按 ⌘Z 撤销删除")
+                        .font(.system(size: max(11, state.fontSize - 2.5)))
+                        .foregroundColor(Color(hex: pal.textSec))
+                }
+                Spacer()
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            if ai.deletedSessions.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 24))
+                        .foregroundColor(Color(hex: pal.textMuted))
+                    Text("最近删除列表为空")
+                        .font(.system(size: state.fontSize))
+                        .foregroundColor(Color(hex: pal.textSec))
+                }
+                .frame(maxWidth: .infinity, minHeight: 200)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(spacing: 8) {
+                        ForEach(ai.deletedSessions) { session in
+                            deletedRow(session)
+                        }
+                    }
+                    .padding(2)
+                }
+                .frame(minHeight: 220, maxHeight: 340)
+            }
+
+            Divider().background(Color(hex: pal.divider))
+
+            HStack {
+                if !ai.deletedSessions.isEmpty {
+                    Button("清空全部") {
+                        let alert = NSAlert()
+                        alert.messageText = "清空最近删除"
+                        alert.informativeText = "确定要彻底删除全部 \(ai.deletedSessions.count) 个会话吗？此操作无法撤销。"
+                        alert.alertStyle = .warning
+                        alert.addButton(withTitle: "取消")
+                        alert.addButton(withTitle: "清空全部")
+                        guard alert.runModal() == .alertSecondButtonReturn else { return }
+                        ai.emptyDeletedSessions()
+                        state.statusMessage = "已清空最近删除的会话"
+                        dismiss()
+                    }
+                    .buttonStyle(DangerButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+            }
+        }
+        .padding(18)
+        .frame(width: 560)
+        .background(Color(hex: pal.bgWin))
+        .preferredColorScheme(pal.isDark ? .dark : .light)
+    }
+
+    @ViewBuilder
+    private func deletedRow(_ session: AIChatSession) -> some View {
+        let now = Date().timeIntervalSince1970
+        let daysLeft = AISessionTrashHelper.remainingDays(deletedAt: session.deletedAt ?? now, now: now)
+        let turns = max(1, session.messages.count / 2)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(session.title.isEmpty ? "新对话" : session.title)
+                    .font(.system(size: state.fontSize, weight: .medium))
+                    .foregroundColor(Color(hex: pal.textStrong))
+                    .lineLimit(1)
+                Text("\(turns) 轮对话 · 剩余 \(daysLeft) 天自动清理")
+                    .font(.system(size: max(11, state.fontSize - 2.5)))
+                    .foregroundColor(Color(hex: pal.textSec))
+            }
+            Spacer()
+            Button("恢复") {
+                if let restored = ai.restoreDeletedSession(session.id) {
+                    state.statusMessage = "已恢复会话「\(restored.title)」"
+                    if ai.deletedSessions.isEmpty {
+                        dismiss()
+                    }
+                }
+            }
+            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11.5, state.fontSize - 2)))
+
+            Button("彻底删除") {
+                let alert = NSAlert()
+                alert.messageText = "彻底删除会话"
+                let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = title.isEmpty ? "该会话" : "「\(title)」"
+                alert.informativeText = "确定要彻底删除\(name)吗？此操作无法撤销。"
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "取消")
+                alert.addButton(withTitle: "彻底删除")
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
+                ai.permanentlyDeleteSession(session.id)
+                if ai.deletedSessions.isEmpty {
+                    dismiss()
+                }
+            }
+            .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11.5, state.fontSize - 2)))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color(hex: pal.bgCard))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+        .cornerRadius(8)
+    }
 }

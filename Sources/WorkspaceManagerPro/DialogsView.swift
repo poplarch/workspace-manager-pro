@@ -300,6 +300,31 @@ struct SettingsDialogView: View {
                 .labelsHidden()
             }
         }
+
+        settingsCard(title: "软件更新", subtitle: "自动检测 GitHub Releases 新版本并支持一键下载覆盖安装", pal: pal) {
+            Toggle("启动时自动检查 GitHub Releases 新版本", isOn: Binding(
+                get: { state.updateController.autoCheckEnabled },
+                set: { state.updateController.autoCheckEnabled = $0 }
+            ))
+            .font(.system(size: max(12, state.fontSize - 1)))
+            .foregroundColor(Color(hex: pal.text))
+
+            Divider().background(Color(hex: pal.divider))
+
+            settingRow(
+                title: "当前版本 v\(state.updateController.currentVersion)",
+                desc: "发现新版本时可一键下载 .dmg 并覆盖当前应用后自动重启",
+                pal: pal
+            ) {
+                Button("立即检查更新") {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        state.updateController.checkForUpdatesManually(openSheet: true)
+                    }
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+            }
+        }
     }
 
     @ViewBuilder

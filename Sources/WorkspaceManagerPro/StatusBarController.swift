@@ -171,6 +171,14 @@ final class StatusBarController: NSObject {
         autoItem.state = AutostartHelper.isEnabled() ? .on : .off
         moreMenu.addItem(autoItem)
 
+        let checkUpdateItem = MenuHelper.item(
+            "检查更新...",
+            symbol: "arrow.down.circle",
+            target: self,
+            action: #selector(handleCheckForUpdates)
+        )
+        moreMenu.addItem(checkUpdateItem)
+
         moreMenu.addItem(.separator())
 
         let restartItem = MenuHelper.item(
@@ -261,6 +269,13 @@ final class StatusBarController: NSObject {
     @objc private func handleToggleAutostart() {
         AutostartHelper.toggle()
         rebuildMenu()
+    }
+
+    @objc private func handleCheckForUpdates() {
+        appState?.bringToFront()
+        Task { @MainActor in
+            self.appState?.updateController.checkForUpdatesManually(openSheet: true)
+        }
     }
 
     @objc private func handleRestart() {

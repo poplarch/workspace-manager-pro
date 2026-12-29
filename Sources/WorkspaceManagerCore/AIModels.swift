@@ -191,6 +191,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
     public var thinkingLevel: ThinkingLevel
     public var isPinned: Bool
     public var isArchived: Bool
+    public var deletedAt: TimeInterval?
     public var messages: [AIMessage]
     public var pendingAttachments: [AIAttachment]
     public var followUpSuggestions: [String]
@@ -210,6 +211,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         thinkingLevel: ThinkingLevel = .medium,
         isPinned: Bool = false,
         isArchived: Bool = false,
+        deletedAt: TimeInterval? = nil,
         messages: [AIMessage] = [],
         pendingAttachments: [AIAttachment] = [],
         followUpSuggestions: [String] = [],
@@ -226,6 +228,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         self.thinkingLevel = thinkingLevel
         self.isPinned = isPinned
         self.isArchived = isArchived
+        self.deletedAt = deletedAt
         self.messages = messages
         self.pendingAttachments = pendingAttachments
         self.followUpSuggestions = followUpSuggestions
@@ -245,12 +248,49 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         thinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        deletedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .deletedAt)
         messages = try c.decodeIfPresent([AIMessage].self, forKey: .messages) ?? []
         pendingAttachments = try c.decodeIfPresent([AIAttachment].self, forKey: .pendingAttachments) ?? []
         followUpSuggestions = try c.decodeIfPresent([String].self, forKey: .followUpSuggestions) ?? []
         draftText = try c.decodeIfPresent(String.self, forKey: .draftText) ?? ""
         handoffSummary = try c.decodeIfPresent(String.self, forKey: .handoffSummary) ?? ""
         handoffMessageCount = try c.decodeIfPresent(Int.self, forKey: .handoffMessageCount) ?? 0
+    }
+}
+
+public enum AISessionTrashHelper {
+    public static let retentionSeconds: TimeInterval = 7 * 24 * 3600
+
+    public static func partition(
+        _ sessions: [AIChatSession],
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> (active: [AIChatSession], trashed: [AIChatSession], expired: [AIChatSession]) {
+        var active: [AIChatSession] = []
+        var trashed: [AIChatSession] = []
+        var expired: [AIChatSession] = []
+
+        for s in sessions {
+            if let deletedAt = s.deletedAt {
+                if (now - deletedAt) >= retentionSeconds {
+                    expired.append(s)
+                } else {
+                    trashed.append(s)
+                }
+            } else {
+                active.append(s)
+            }
+        }
+
+        trashed.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+        return (active, trashed, expired)
+    }
+
+    public static func remainingDays(
+        deletedAt: TimeInterval,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> Int {
+        let left = max(0, retentionSeconds - max(0, now - deletedAt))
+        return max(1, Int(ceil(left / 86400)))
     }
 }
 

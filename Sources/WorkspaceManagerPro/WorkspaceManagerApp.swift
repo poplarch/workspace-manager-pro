@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             WebKitWarmup.warmUpIfNeeded()
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            Task { @MainActor in
+                self.appState?.updateController.checkForUpdatesInBackgroundIfNeeded()
+            }
+        }
     }
 
     func configureWindow(_ win: NSWindow) {
@@ -120,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // AI tab Up/Down session switching:
             // - Plain Up/Down when not in a field editor and (not in NSTextView OR composer is empty)
             // - Option+Cmd+Up/Down even while typing in composer (never Ctrl+Up/Down which are macOS system shortcuts)
-            if state.activeTab == .ai && (event.keyCode == 126 || event.keyCode == 125) {
+            if state.activeTab == .ai && !state.showAIGlobalSearch && (event.keyCode == 126 || event.keyCode == 125) {
                 let delta = (event.keyCode == 126) ? -1 : 1
                 let frTextView = NSApp.keyWindow?.firstResponder as? NSTextView
                 let inFieldEditor = frTextView?.isFieldEditor == true
@@ -133,7 +138,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
             // Esc clears an active text field first. Only an empty field dismisses the window.
             if event.keyCode == 53 && mods.isEmpty {
-                if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+                let activeTextView = NSApp.keyWindow?.firstResponder as? NSTextView
+                let hasMarked = activeTextView?.hasMarkedText() ?? false
+                if !hasMarked && state.showAIGlobalSearch {
+                    state.showAIGlobalSearch = false
+                    return nil
+                }
+                if !hasMarked && state.activeTab == .ai && state.aiFindBarVisible {
+                    state.aiFindBarVisible = false
+                    return nil
+                }
+                if let textView = activeTextView,
                    textView.hasMarkedText() || !textView.string.isEmpty {
                     return event
                 }
@@ -306,9 +321,17 @@ struct WorkspaceManagerMacApp: App {
             }
 
             CommandGroup(replacing: .undoRedo) {
-                Button("撤销移除") {
-                    if let fr = NSApp.keyWindow?.firstResponder, fr is NSTextView {
-                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                Button(state.activeTab == .ai ? "撤销 / 恢复会话" : "撤销移除") {
+                    if let fr = NSApp.keyWindow?.firstResponder as? NSTextView {
+                        if fr.undoManager?.canUndo == true {
+                            NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                        } else if state.activeTab == .ai, let restored = state.ai.undoLastDeletedSession() {
+                            state.statusMessage = "已恢复会话「\(restored.title)」"
+                        }
+                    } else if state.activeTab == .ai {
+                        if let restored = state.ai.undoLastDeletedSession() {
+                            state.statusMessage = "已恢复会话「\(restored.title)」"
+                        }
                     } else {
                         state.undoLastRemove()
                     }
@@ -326,6 +349,11 @@ struct WorkspaceManagerMacApp: App {
             }
 
             CommandGroup(after: .sidebar) {
+                Button("全局搜索 AI 会话") {
+                    state.openAIGlobalSearch()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+
                 Button("搜索 / 过滤文件") {
                     state.focusSearch()
                 }

@@ -10,14 +10,21 @@ private final class MainWindowLocalState: ObservableObject {
 
 struct MainWindowView: View {
     @ObservedObject var state: AppState
+    @ObservedObject private var updater: UpdateController
     @FocusState private var wsFilterFocused: Bool
     @FocusState private var histFilterFocused: Bool
     @StateObject private var local = MainWindowLocalState()
     @ObservedObject private var webPreview = WebPreviewPanelController.shared
 
+    init(state: AppState) {
+        self.state = state
+        self.updater = state.updateController
+    }
+
     var body: some View {
         let pal = state.palette
-        VStack(spacing: 0) {
+        ZStack {
+            VStack(spacing: 0) {
             topNavBar(pal: pal)
                 .layoutPriority(1)
                 .zIndex(10)
@@ -104,6 +111,12 @@ struct MainWindowView: View {
         }
         .animation(.easeOut(duration: 0.22), value: webPreview.url)
         .background(Color(hex: pal.bgWin))
+
+            if state.showAIGlobalSearch {
+                AIGlobalSearchOverlay(state: state, ai: state.ai)
+                    .zIndex(100)
+            }
+        }
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(pal.isDark ? .dark : .light)
         .sheet(isPresented: $state.showSettingsSheet) {
@@ -114,6 +127,9 @@ struct MainWindowView: View {
         }
         .sheet(isPresented: $state.showChangelogSheet) {
             ChangelogDialogView(state: state)
+        }
+        .sheet(isPresented: $updater.showUpdateSheet) {
+            UpdateDialogView(state: state, updater: updater)
         }
         .sheet(isPresented: Binding(
             get: { state.noteEditorTargetPaths != nil },
@@ -172,6 +188,34 @@ struct MainWindowView: View {
             navTabButton(title: "AI 助手", tab: .ai, pal: pal)
 
             Spacer()
+
+            if let rel = updater.availableRelease {
+                Button {
+                    updater.showUpdateSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color(hex: pal.accent))
+                            .frame(width: 6, height: 6)
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 12))
+                        Text("新版本 \(rel.tagName)")
+                            .font(.system(size: max(11.5, state.fontSize - 1.5), weight: .semibold))
+                    }
+                    .foregroundColor(Color(hex: pal.accentText))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color(hex: pal.accentTint))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(Color(hex: pal.accent).opacity(0.35), lineWidth: 1)
+                    )
+                    .cornerRadius(6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("发现新版本 \(rel.tagName)，点击查看并下载更新")
+            }
 
             Button {
                 state.showHelpSheet = true

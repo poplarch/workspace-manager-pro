@@ -23,6 +23,7 @@ struct UndoRemoveItem {
 final class AppState: ObservableObject {
     let repo: WorkspaceRepository
     let ai: AIController
+    lazy var updateController: UpdateController = MainActor.assumeIsolated { UpdateController() }
     let hotkeyManager = GlobalHotkeyManager()
     let quickChatHotkeyManager = GlobalHotkeyManager()
     var statusBarController: StatusBarController?
@@ -80,6 +81,11 @@ final class AppState: ObservableObject {
     @Published var aiComposerFocusTrigger: Int = 0
     @Published var quickChatFocusTrigger: Int = 0
     @Published var showCommandHints: Bool = false
+    @Published var showAIGlobalSearch: Bool = false
+    @Published var aiFindBarVisible: Bool = false
+    @Published var aiFindQuery: String = ""
+    @Published var aiFindFocusTrigger: Int = 0
+    @Published var aiJumpToMessageId: UUID? = nil
 
     var palette: ThemePalette { ThemePalette.forTheme(effectiveTheme) }
     var fontSize: CGFloat { CGFloat(max(12, min(20, repo.config.fontSize))) }

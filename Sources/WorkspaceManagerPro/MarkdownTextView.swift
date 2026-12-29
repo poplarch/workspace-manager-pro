@@ -33,20 +33,43 @@ private final class MarkdownInteractionState: ObservableObject {
     @Published var activeFootnoteId: String? = nil
 }
 
+struct ActiveFindMatchAnchor: Equatable {
+    let messageId: UUID
+    let occurrenceIndex: Int
+    let y: CGFloat
+}
+
+struct ActiveFindMatchYPreferenceKey: PreferenceKey {
+    static var defaultValue: ActiveFindMatchAnchor? = nil
+    static func reduce(value: inout ActiveFindMatchAnchor?, nextValue: () -> ActiveFindMatchAnchor?) {
+        if let next = nextValue() {
+            value = next
+        }
+    }
+}
+
 struct MarkdownTextView: View {
     let text: String
     let palette: ThemePalette
     var fontSize: CGFloat = 14
     var textColorHex: String? = nil
+    var searchQuery: String = ""
+    var activeOccurrenceIndex: Int? = nil
+    var messageId: UUID? = nil
 
     @StateObject private var interaction = MarkdownInteractionState()
 
     var body: some View {
         let parsed = MarkdownParser.parseDocument(text)
         let segments = Self.groupSegments(parsed.blocks)
+        let baseColor = Color(hex: textColorHex ?? palette.text)
+        let activeSegmentTargets = computeActiveSegmentTargets(
+            segments: segments,
+            baseColor: baseColor
+        )
         VStack(alignment: .leading, spacing: 10) {
             ForEach(segments) { seg in
-                renderSegment(seg)
+                renderSegment(seg, activeOccurrenceInSegment: activeSegmentTargets[seg.id])
             }
 
             if !parsed.footnotes.isEmpty {
@@ -155,35 +178,92 @@ struct MarkdownTextView: View {
     }
 
     @ViewBuilder
-    private func renderSegment(_ segment: MarkdownRenderSegment) -> some View {
+    private func renderSegment(_ segment: MarkdownRenderSegment, activeOccurrenceInSegment: Int?) -> some View {
         let baseColor = Color(hex: textColorHex ?? palette.text)
         switch segment {
         case .prose(_, let blocks):
-            let combined = buildProseAttributedString(blocks, baseColor: baseColor)
+            let combined = Self.applySearchHighlight(
+                buildProseAttributedString(blocks, baseColor: baseColor),
+                query: searchQuery,
+                isDark: palette.isDark,
+                activeOccurrenceIndex: activeOccurrenceInSegment
+            )
             Text(combined)
                 .lineSpacing(7)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(activeAnchorReader(
+                    activeInSegment: activeOccurrenceInSegment,
+                    inText: String(combined.characters)
+                ))
 
         case .code(_, let lang, let code):
             if lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mermaid" {
                 MermaidDiagramCardView(code: code, palette: palette, fontSize: fontSize)
             } else {
-                CodeBlockCardView(language: lang, code: code, palette: palette, fontSize: fontSize)
+                CodeBlockCardView(
+                    language: lang,
+                    code: code,
+                    palette: palette,
+                    fontSize: fontSize,
+                    searchQuery: searchQuery,
+                    activeOccurrenceIndex: activeOccurrenceInSegment
+                )
+                .background(activeAnchorReader(
+                    activeInSegment: activeOccurrenceInSegment,
+                    inText: code
+                ))
             }
 
         case .mathBlock(_, let latex):
             MathBlockCardView(latex: latex, palette: palette, fontSize: fontSize)
 
         case .callout(_, let kind, let title, let lines):
-            CalloutBlockView(kind: kind, title: title, lines: lines, palette: palette, fontSize: fontSize)
+            let titleCount = title.map { AISessionSearchHelper.occurrenceCount(of: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines), in: $0) } ?? 0
+            let bodyActive = activeOccurrenceInSegment.flatMap { $0 >= titleCount ? $0 - titleCount : nil }
+            let bodyText = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            CalloutBlockView(
+                kind: kind,
+                title: title,
+                lines: lines,
+                palette: palette,
+                fontSize: fontSize,
+                searchQuery: searchQuery,
+                activeOccurrenceIndex: bodyActive
+            )
+            .background(activeAnchorReader(
+                activeInSegment: activeOccurrenceInSegment,
+                inText: bodyText
+            ))
 
         case .details(_, let summary, let body):
-            CollapsibleMarkdownBlockView(summary: summary, bodyMarkdown: body, palette: palette, fontSize: fontSize)
+            let summaryCount = AISessionSearchHelper.occurrenceCount(of: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines), in: summary)
+            let bodyActive = activeOccurrenceInSegment.flatMap { $0 >= summaryCount ? $0 - summaryCount : nil }
+            CollapsibleMarkdownBlockView(
+                summary: summary,
+                bodyMarkdown: body,
+                palette: palette,
+                fontSize: fontSize,
+                searchQuery: searchQuery,
+                activeOccurrenceIndex: bodyActive
+            )
+            .background(activeAnchorReader(
+                activeInSegment: activeOccurrenceInSegment,
+                inText: summary + "\n" + body
+            ))
 
         case .table(_, let headers, let rows):
-            renderTable(headers: headers, rows: rows, baseColor: baseColor)
+            renderTable(
+                headers: headers,
+                rows: rows,
+                baseColor: baseColor,
+                activeOccurrenceInTable: activeOccurrenceInSegment
+            )
+            .background(activeAnchorReader(
+                activeInSegment: activeOccurrenceInSegment,
+                inText: (headers + rows.flatMap { $0 }).joined(separator: "\n")
+            ))
 
         case .image(_, let alt, let url):
             MarkdownImageBlockView(alt: alt, url: url, palette: palette, fontSize: fontSize)
@@ -193,7 +273,58 @@ struct MarkdownTextView: View {
         }
     }
 
-    private func renderTable(headers: [String], rows: [[String]], baseColor: Color) -> some View {
+    private func computeActiveSegmentTargets(
+        segments: [MarkdownRenderSegment],
+        baseColor: Color
+    ) -> [Int: Int] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = activeOccurrenceIndex, !query.isEmpty else { return [:] }
+        var offset = 0
+        var map: [Int: Int] = [:]
+        for seg in segments {
+            let count: Int
+            switch seg {
+            case .prose(_, let blocks):
+                let plain = String(buildProseAttributedString(blocks, baseColor: baseColor).characters)
+                count = AISessionSearchHelper.occurrenceCount(of: query, in: plain)
+            case .code(_, let lang, let code):
+                if lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mermaid" {
+                    count = 0
+                } else {
+                    count = AISessionSearchHelper.occurrenceCount(of: query, in: code)
+                }
+            case .callout(_, _, let title, let lines):
+                let titleCount = title.map { AISessionSearchHelper.occurrenceCount(of: query, in: $0) } ?? 0
+                let bodyText = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                count = titleCount + AISessionSearchHelper.occurrenceCount(of: query, in: bodyText)
+            case .details(_, let summary, let body):
+                count = AISessionSearchHelper.occurrenceCount(of: query, in: summary)
+                    + AISessionSearchHelper.occurrenceCount(of: query, in: body)
+            case .table(_, let headers, let rows):
+                var t = 0
+                for h in headers { t += AISessionSearchHelper.occurrenceCount(of: query, in: Self.normalizeHTMLBreaks(h)) }
+                for r in rows {
+                    for cell in r { t += AISessionSearchHelper.occurrenceCount(of: query, in: Self.normalizeHTMLBreaks(cell)) }
+                }
+                count = t
+            case .mathBlock, .image, .media:
+                count = 0
+            }
+            if target >= offset && target < offset + count {
+                map[seg.id] = target - offset
+                break
+            }
+            offset += count
+        }
+        return map
+    }
+
+    private func renderTable(
+        headers: [String],
+        rows: [[String]],
+        baseColor: Color,
+        activeOccurrenceInTable: Int?
+    ) -> some View {
         let colCount = max(headers.count, rows.map(\.count).max() ?? 0)
         let cellFontSize = max(11.5, fontSize - 1)
         let colWidths = computeTableColumnWidths(
@@ -203,6 +334,30 @@ struct MarkdownTextView: View {
             fontSize: cellFontSize
         )
         let totalWidth = colWidths.reduce(0, +)
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cellActiveMap: (header: [Int: Int], cells: [String: Int]) = {
+            guard let target = activeOccurrenceInTable, !trimmedQuery.isEmpty else { return ([:], [:]) }
+            var offset = 0
+            for cIdx in 0..<colCount {
+                let h = cIdx < headers.count ? Self.normalizeHTMLBreaks(headers[cIdx]) : ""
+                let c = AISessionSearchHelper.occurrenceCount(of: trimmedQuery, in: h)
+                if target >= offset && target < offset + c {
+                    return ([cIdx: target - offset], [:])
+                }
+                offset += c
+            }
+            for (rIdx, row) in rows.enumerated() {
+                for cIdx in 0..<colCount {
+                    let cell = cIdx < row.count ? Self.normalizeHTMLBreaks(row[cIdx]) : ""
+                    let c = AISessionSearchHelper.occurrenceCount(of: trimmedQuery, in: cell)
+                    if target >= offset && target < offset + c {
+                        return ([:], ["\(rIdx):\(cIdx)": target - offset])
+                    }
+                    offset += c
+                }
+            }
+            return ([:], [:])
+        }()
 
         return ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
@@ -214,7 +369,8 @@ struct MarkdownTextView: View {
                                 h,
                                 size: cellFontSize,
                                 weight: .semibold,
-                                color: Color(hex: palette.textStrong)
+                                color: Color(hex: palette.textStrong),
+                                activeOccurrenceIndex: cellActiveMap.header[cIdx]
                             )
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -235,7 +391,8 @@ struct MarkdownTextView: View {
                                     cell,
                                     size: cellFontSize,
                                     weight: .regular,
-                                    color: baseColor
+                                    color: baseColor,
+                                    activeOccurrenceIndex: cellActiveMap.cells["\(rIdx):\(cIdx)"]
                                 )
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
@@ -299,15 +456,27 @@ struct MarkdownTextView: View {
         return out
     }
 
-    private func tableCellText(_ raw: String, size: CGFloat, weight: Font.Weight, color: Color) -> some View {
+    private func tableCellText(
+        _ raw: String,
+        size: CGFloat,
+        weight: Font.Weight,
+        color: Color,
+        activeOccurrenceIndex: Int? = nil
+    ) -> some View {
         let normalized = Self.normalizeHTMLBreaks(raw)
-        let attr = parseInlineAttributedString(
+        let baseAttr = parseInlineAttributedString(
             normalized,
             size: size,
             bold: weight == .semibold || weight == .bold,
             italic: false,
             strike: false,
             baseColor: color
+        )
+        let attr = Self.applySearchHighlight(
+            baseAttr,
+            query: searchQuery,
+            isDark: palette.isDark,
+            activeOccurrenceIndex: activeOccurrenceIndex
         )
         return Text(attr)
             .lineSpacing(4)
@@ -806,6 +975,78 @@ struct MarkdownTextView: View {
 
         flushBuffer()
         return result
+    }
+
+    static func applySearchHighlight(
+        _ attr: AttributedString,
+        query rawQuery: String,
+        isDark: Bool,
+        activeOccurrenceIndex: Int? = nil
+    ) -> AttributedString {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return attr }
+        let plain = String(attr.characters)
+        guard !plain.isEmpty else { return attr }
+
+        var out = attr
+        let normalBg = Color(hex: isDark ? "#CA8A04" : "#FDE047").opacity(isDark ? 0.36 : 0.45)
+        let activeBg = Color(hex: isDark ? "#EA580C" : "#F97316")
+        var searchStart = plain.startIndex
+        var matchIndex = 0
+        while searchStart < plain.endIndex,
+              let range = plain.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: searchStart..<plain.endIndex) {
+            if let attrStart = AttributedString.Index(range.lowerBound, within: out),
+               let attrEnd = AttributedString.Index(range.upperBound, within: out),
+               attrStart < attrEnd {
+                if matchIndex == activeOccurrenceIndex {
+                    out[attrStart..<attrEnd].backgroundColor = activeBg
+                    out[attrStart..<attrEnd].foregroundColor = .white
+                } else {
+                    out[attrStart..<attrEnd].backgroundColor = normalBg
+                }
+            }
+            matchIndex += 1
+            searchStart = range.upperBound
+        }
+        return out
+    }
+
+    @ViewBuilder
+    private func activeAnchorReader(activeInSegment: Int?, inText text: String) -> some View {
+        if let msgId = messageId,
+           let globalOcc = activeOccurrenceIndex,
+           let localOcc = activeInSegment {
+            let frac = Self.occurrenceFraction(of: searchQuery, in: text, occurrenceIndex: localOcc) ?? 0.5
+            GeometryReader { geo in
+                let frame = geo.frame(in: .named("AI_CHAT_VSTACK"))
+                Color.clear.preference(
+                    key: ActiveFindMatchYPreferenceKey.self,
+                    value: ActiveFindMatchAnchor(
+                        messageId: msgId,
+                        occurrenceIndex: globalOcc,
+                        y: frame.minY + frame.height * frac
+                    )
+                )
+            }
+        }
+    }
+
+    static func occurrenceFraction(of rawQuery: String, in text: String, occurrenceIndex: Int) -> CGFloat? {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, !text.isEmpty, occurrenceIndex >= 0 else { return nil }
+        var searchStart = text.startIndex
+        var idx = 0
+        while searchStart < text.endIndex,
+              let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: searchStart..<text.endIndex) {
+            if idx == occurrenceIndex {
+                let offset = text.distance(from: text.startIndex, to: range.lowerBound)
+                let total = max(1, text.count)
+                return CGFloat(offset) / CGFloat(total)
+            }
+            idx += 1
+            searchStart = range.upperBound
+        }
+        return nil
     }
 
     // MARK: - Block Parser (delegated to WorkspaceManagerCore.MarkdownParser)

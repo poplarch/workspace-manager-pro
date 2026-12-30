@@ -32,13 +32,28 @@ final class AIAssistantLocalState: ObservableObject {
     var groupHoverHideWorkItem: DispatchWorkItem? = nil
     var questionMinYById: [UUID: CGFloat] = [:]
     var lastProgrammaticJumpAt: TimeInterval = 0
+    /// Process-lifetime in-memory scroll positions per session.
+    /// Survives switching sessions and tabs during one app run; resets on restart so existing sessions open at bottom.
+    static var sessionScrollMemory: [UUID: SessionScrollPosition] = [:]
+
     var pendingBottomAnchorSessionId: UUID? = nil
+    var pendingRestoreSessionId: UUID? = nil
+    var pendingRestoreAction: SessionScrollRestoreAction? = nil
     var pendingAnchorExpireWorkItem: DispatchWorkItem? = nil
     var lastRenderedSessionId: UUID? = nil
     var lastMessageCount: Int = 0
-    var scrollOffsetBySession: [UUID: (y: CGFloat, atBottom: Bool)] = [:]
     var isRestoringScroll: Bool = false
     weak var activeScrollView: NSScrollView? = nil
+    var activeScrollViewSessionId: UUID? = nil
+
+    func cancelPendingRestore() {
+        pendingBottomAnchorSessionId = nil
+        pendingRestoreSessionId = nil
+        pendingRestoreAction = nil
+        pendingAnchorExpireWorkItem?.cancel()
+        pendingAnchorExpireWorkItem = nil
+        isRestoringScroll = false
+    }
 }
 
 struct AIAssistantView: View {
@@ -227,7 +242,7 @@ struct AIAssistantView: View {
                         .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
-                .help(local.wideReadingMode ? "切换为居中舒适阅读宽度 (860px)" : "切换为全宽显示")
+                .help(local.wideReadingMode ? "切换为居中舒适阅读宽度 (740px)" : "切换为全宽显示")
 
                 Button("快捷浮窗") {
                     state.quickChatController?.toggle()
@@ -349,7 +364,7 @@ struct AIAssistantView: View {
                                 local.pendingScrollToActiveFindMatch = false
                                 scrollToExactFindMatchY(anchor.y)
                             }
-                            .frame(maxWidth: local.wideReadingMode ? .infinity : 860, alignment: .leading)
+                            .frame(maxWidth: local.wideReadingMode ? .infinity : ChineseTypography.comfortableReadingWidth, alignment: .leading)
                             Spacer(minLength: 0)
                         }
                         .padding(.leading, questionTurns.count >= 2 ? 32 : 16)
@@ -359,12 +374,35 @@ struct AIAssistantView: View {
                             ScrollPositionBridge(
                                 onAttachScrollView: { sv in
                                     local.activeScrollView = sv
+                                    local.activeScrollViewSessionId = ai.activeSessionId
+                                    applyPendingRestoreIfNeeded(on: sv, fallbackProxy: proxy)
                                 },
-                                onScrollChanged: { y, atBottom in
+                                onScrollChanged: { _, _ in },
+                                onScrollUp: {
+                                    if ai.isStreaming && local.autoScrollEnabled {
+                                        local.autoScrollEnabled = false
+                                    }
+                                },
+                                onDocumentHeightChanged: {
+                                    guard let sv = local.activeScrollView,
+                                          let sid = ai.activeSessionId,
+                                          local.pendingRestoreSessionId == sid || local.pendingBottomAnchorSessionId == sid else {
+                                        return
+                                    }
+                                    applyPendingRestoreIfNeeded(on: sv, fallbackProxy: proxy)
+                                },
+                                onScrollChangedWithView: { sv, y, atBottom in
+                                    guard sv === local.activeScrollView else { return }
                                     let atTop = y <= 24
                                     if local.isAtTop != atTop { local.isAtTop = atTop }
                                     if local.isAtBottom != atBottom { local.isAtBottom = atBottom }
-                                    guard !local.isRestoringScroll else { return }
+                                    guard SessionScrollPolicy.shouldRecordScroll(
+                                        isRestoring: local.isRestoringScroll,
+                                        hasPendingRestore: local.pendingRestoreSessionId != nil || local.pendingBottomAnchorSessionId != nil,
+                                        matchesActiveScrollView: sv === local.activeScrollView
+                                    ) else {
+                                        return
+                                    }
                                     triggerJumpControlsAutoHide()
                                     syncActiveQuestionOnScroll(
                                         scrollY: y,
@@ -372,25 +410,11 @@ struct AIAssistantView: View {
                                         turns: questionTurns
                                     )
                                     if let sid = local.lastRenderedSessionId ?? ai.activeSessionId {
-                                        local.scrollOffsetBySession[sid] = (y, atBottom)
+                                        AIAssistantLocalState.sessionScrollMemory[sid] = SessionScrollPosition(y: y, atBottom: atBottom)
                                     }
                                 },
-                                onScrollUp: {
-                                    local.pendingBottomAnchorSessionId = nil
-                                    local.pendingAnchorExpireWorkItem?.cancel()
-                                    if ai.isStreaming && local.autoScrollEnabled {
-                                        local.autoScrollEnabled = false
-                                    }
-                                },
-                                onDocumentHeightChanged: {
-                                    if let sid = ai.activeSessionId,
-                                       local.pendingBottomAnchorSessionId == sid {
-                                        DispatchQueue.main.async {
-                                            guard ai.activeSessionId == sid,
-                                                  local.pendingBottomAnchorSessionId == sid else { return }
-                                            proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
-                                        }
-                                    }
+                                onUserScroll: {
+                                    local.cancelPendingRestore()
                                 }
                             )
                         )
@@ -451,8 +475,7 @@ struct AIAssistantView: View {
                                         }
                                         Button {
                                             local.autoScrollEnabled = false
-                                            local.pendingBottomAnchorSessionId = nil
-                                            local.pendingAnchorExpireWorkItem?.cancel()
+                                            local.cancelPendingRestore()
                                             withAnimation(.easeOut(duration: 0.2)) {
                                                 proxy.scrollTo("AI_TOP", anchor: .top)
                                             }
@@ -490,6 +513,7 @@ struct AIAssistantView: View {
                                                 .transition(.opacity)
                                         }
                                         Button {
+                                            local.cancelPendingRestore()
                                             local.autoScrollEnabled = true
                                             withAnimation(.easeOut(duration: 0.2)) {
                                                 proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
@@ -560,10 +584,11 @@ struct AIAssistantView: View {
                         jumpToSearchMessage(jumpId, matches: findMatches, proxy: proxy)
                     } else {
                         if ai.activeSession?.messages.isEmpty ?? true {
-                            local.pendingBottomAnchorSessionId = nil
+                            local.cancelPendingRestore()
                             pinChatScroll(to: 0)
+                        } else if local.pendingRestoreSessionId != newId {
+                            restoreOrScrollToBottom(sessionId: newId, proxy: proxy)
                         }
-                        restoreOrScrollToBottom(sessionId: newId, proxy: proxy)
                     }
                 }
                 .onChange(of: state.aiJumpToMessageId) { jumpId in
@@ -585,8 +610,7 @@ struct AIAssistantView: View {
                         let q = state.aiFindQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                         let updatedMatches = AISessionSearchHelper.findMessageMatches(in: ai.activeSession?.messages ?? [], query: q)
                         if let first = updatedMatches.first {
-                            local.pendingBottomAnchorSessionId = nil
-                            local.pendingAnchorExpireWorkItem?.cancel()
+                            local.cancelPendingRestore()
                             local.autoScrollEnabled = false
                             local.pendingScrollToActiveFindMatch = true
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
@@ -660,49 +684,105 @@ struct AIAssistantView: View {
             guard let sv = local.activeScrollView, let doc = sv.documentView else { return }
             let maxY = max(0, doc.bounds.height - sv.contentView.bounds.height)
             let target = min(max(0, y), maxY)
+            NSAnimationContext.beginGrouping()
+            NSAnimationContext.current.duration = 0
             sv.contentView.scroll(to: NSPoint(x: 0, y: target))
             sv.reflectScrolledClipView(sv.contentView)
+            NSAnimationContext.endGrouping()
         }
+    }
+
+    private func applyPendingRestoreIfNeeded(on sv: NSScrollView, fallbackProxy: ScrollViewProxy? = nil) {
+        guard let doc = sv.documentView,
+              let action = local.pendingRestoreAction ?? (local.pendingBottomAnchorSessionId != nil ? .scrollToBottom : nil) else {
+            return
+        }
+        let docH = doc.bounds.height
+        let vpH = sv.contentView.bounds.height
+        guard docH > 1, vpH > 1 else {
+            if case .scrollToBottom = action, let proxy = fallbackProxy {
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                withTransaction(tx) { proxy.scrollTo("AI_BOTTOM", anchor: .bottom) }
+            }
+            return
+        }
+        let targetY: CGFloat
+        switch action {
+        case .scrollToBottom:
+            targetY = max(0, docH - vpH)
+        case .scrollToOffset(let savedY):
+            targetY = SessionScrollPolicy.clampedOffset(
+                targetY: savedY,
+                documentHeight: docH,
+                viewportHeight: vpH
+            )
+        }
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+        sv.reflectScrolledClipView(sv.contentView)
+        NSAnimationContext.endGrouping()
     }
 
     private func restoreOrScrollToBottom(sessionId: UUID?, proxy: ScrollViewProxy) {
         guard let sid = sessionId else { return }
-        local.isRestoringScroll = true
-        local.pendingAnchorExpireWorkItem?.cancel()
-        let saved = local.scrollOffsetBySession[sid]
-        let shouldAnchorBottom = (saved == nil || saved?.atBottom == true)
-        local.pendingBottomAnchorSessionId = shouldAnchorBottom ? sid : nil
-
-        if shouldAnchorBottom {
-            if local.autoScrollEnabled { local.autoScrollEnabled = false }
-            proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
-            let expireWork = DispatchWorkItem { [weak local] in
-                if local?.pendingBottomAnchorSessionId == sid {
-                    local?.pendingBottomAnchorSessionId = nil
-                }
-            }
-            local.pendingAnchorExpireWorkItem = expireWork
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: expireWork)
+        local.cancelPendingRestore()
+        // Only drop stale NSScrollView if it belonged to a different session; if the new session's
+        // ScrollPositionBridge already attached synchronously before onAppear, reuse and scroll it now.
+        if local.activeScrollViewSessionId != sid {
+            local.activeScrollView = nil
+            local.activeScrollViewSessionId = nil
         }
+        if ai.activeSession?.messages.isEmpty ?? true {
+            local.isRestoringScroll = false
+            return
+        }
+        let saved = AIAssistantLocalState.sessionScrollMemory[sid]
+        let action = SessionScrollPolicy.restoreAction(for: saved)
+        local.isRestoringScroll = true
+        local.pendingRestoreSessionId = sid
+        local.pendingRestoreAction = action
+        local.pendingBottomAnchorSessionId = (action == .scrollToBottom) ? sid : nil
+        if local.autoScrollEnabled { local.autoScrollEnabled = false }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-            if let saved = local.scrollOffsetBySession[sid], !saved.atBottom,
-               local.pendingBottomAnchorSessionId != sid,
-               let sv = local.activeScrollView,
-               let docView = sv.documentView {
-                if local.autoScrollEnabled { local.autoScrollEnabled = false }
-                let maxY = max(0, docView.bounds.height - sv.contentView.bounds.height)
-                let targetY = min(maxY, max(0, saved.y))
-                sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
-                sv.reflectScrolledClipView(sv.contentView)
-            } else if local.pendingBottomAnchorSessionId == sid {
-                if local.autoScrollEnabled { local.autoScrollEnabled = false }
+        if let sv = local.activeScrollView, local.activeScrollViewSessionId == sid {
+            applyPendingRestoreIfNeeded(on: sv, fallbackProxy: proxy)
+        } else if action == .scrollToBottom {
+            var tx = Transaction(animation: nil)
+            tx.disablesAnimations = true
+            withTransaction(tx) {
                 proxy.scrollTo("AI_BOTTOM", anchor: .bottom)
             }
-            DispatchQueue.main.async {
-                local.isRestoringScroll = false
-            }
         }
+
+        let expireWork = DispatchWorkItem { [weak local] in
+            guard let local, local.pendingRestoreSessionId == sid else { return }
+            if let sv = local.activeScrollView, let doc = sv.documentView {
+                // Re-apply once right before unlocking so late Mermaid/KaTeX layouts land cleanly.
+                let docH = doc.bounds.height
+                let vpH = sv.contentView.bounds.height
+                if docH > 1, vpH > 1, let act = local.pendingRestoreAction {
+                    let y: CGFloat
+                    switch act {
+                    case .scrollToBottom: y = max(0, docH - vpH)
+                    case .scrollToOffset(let savedY):
+                        y = SessionScrollPolicy.clampedOffset(targetY: savedY, documentHeight: docH, viewportHeight: vpH)
+                    }
+                    NSAnimationContext.beginGrouping()
+                    NSAnimationContext.current.duration = 0
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    sv.reflectScrolledClipView(sv.contentView)
+                    NSAnimationContext.endGrouping()
+                }
+            }
+            local.pendingRestoreSessionId = nil
+            local.pendingRestoreAction = nil
+            local.pendingBottomAnchorSessionId = nil
+            local.isRestoringScroll = false
+        }
+        local.pendingAnchorExpireWorkItem = expireWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: expireWork)
     }
 
     @ViewBuilder
@@ -816,8 +896,7 @@ struct AIAssistantView: View {
         let current = min(max(0, local.activeFindMatchIndex), count - 1)
         let next = (current + delta + count) % count
         local.activeFindMatchIndex = next
-        local.pendingBottomAnchorSessionId = nil
-        local.pendingAnchorExpireWorkItem?.cancel()
+        local.cancelPendingRestore()
         local.autoScrollEnabled = false
         local.pendingScrollToActiveFindMatch = true
         let target = matches[next]
@@ -845,8 +924,7 @@ struct AIAssistantView: View {
     }
 
     private func jumpToSearchMessage(_ jumpId: UUID, matches: [AISessionMessageMatch], proxy: ScrollViewProxy) {
-        local.pendingBottomAnchorSessionId = nil
-        local.pendingAnchorExpireWorkItem?.cancel()
+        local.cancelPendingRestore()
         local.autoScrollEnabled = false
         let targetIdx = matches.firstIndex(where: { $0.messageId == jumpId }) ?? 0
         local.activeFindMatchIndex = targetIdx

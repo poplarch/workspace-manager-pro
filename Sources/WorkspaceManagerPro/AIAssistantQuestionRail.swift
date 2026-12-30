@@ -191,8 +191,7 @@ extension AIAssistantView {
 
     func jumpToQuestion(_ turn: QuestionTurnItem, proxy: ScrollViewProxy) {
         local.autoScrollEnabled = false
-        local.pendingBottomAnchorSessionId = nil
-        local.pendingAnchorExpireWorkItem?.cancel()
+        local.cancelPendingRestore()
         local.activeQuestionIndex = turn.index
         local.lastProgrammaticJumpAt = Date().timeIntervalSince1970
         withAnimation(.easeOut(duration: 0.2)) {

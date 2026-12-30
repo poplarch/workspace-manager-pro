@@ -197,29 +197,6 @@ enum MarkdownClipboardHelper {
     }
 }
 
-func markdownBareURLRange(in raw: String, from idx: String.Index) -> Range<String.Index>? {
-        let rest = raw[idx...]
-        guard rest.hasPrefix("https://") || rest.hasPrefix("http://") else { return nil }
-        var end = idx
-        while end < raw.endIndex {
-            let ch = raw[end]
-            if ch.isWhitespace || "<>\"'，。；、）)】".contains(ch) { break }
-            end = raw.index(after: end)
-        }
-        while end > idx {
-            let prev = raw.index(before: end)
-            if ".,;:!?".contains(raw[prev]) {
-                end = prev
-            } else {
-                break
-            }
-        }
-        guard end > idx else { return nil }
-        let urlStr = String(raw[idx..<end])
-        guard let url = URL(string: urlStr), url.host != nil else { return nil }
-        return idx..<end
-}
-
 private final class CopyFeedbackState: ObservableObject {
     @Published var copied: Bool = false
 }

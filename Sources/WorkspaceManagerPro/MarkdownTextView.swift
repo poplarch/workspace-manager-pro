@@ -5,7 +5,7 @@ import WorkspaceManagerCore
 // MarkdownBlock is provided by WorkspaceManagerCore.
 
 private enum MarkdownRenderSegment: Identifiable {
-    case prose(id: Int, blocks: [MarkdownBlock])
+    case prose(id: Int, blocks: [MarkdownBlock], isAtStart: Bool)
     case code(id: Int, language: String, code: String)
     case mathBlock(id: Int, latex: String)
     case callout(id: Int, kind: CalloutKind, title: String?, lines: [String])
@@ -16,7 +16,7 @@ private enum MarkdownRenderSegment: Identifiable {
 
     var id: Int {
         switch self {
-        case .prose(let id, _),
+        case .prose(let id, _, _),
              .code(let id, _, _),
              .mathBlock(let id, _),
              .callout(let id, _, _, _),
@@ -31,6 +31,7 @@ private enum MarkdownRenderSegment: Identifiable {
 
 private final class MarkdownInteractionState: ObservableObject {
     @Published var activeFootnoteId: String? = nil
+    @Published var contentWidth: CGFloat = 700
 }
 
 struct ActiveFindMatchAnchor: Equatable {
@@ -67,7 +68,7 @@ struct MarkdownTextView: View {
             segments: segments,
             baseColor: baseColor
         )
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ChineseTypography.blockSpacing) {
             ForEach(segments) { seg in
                 renderSegment(seg, activeOccurrenceInSegment: activeSegmentTargets[seg.id])
             }
@@ -77,24 +78,45 @@ struct MarkdownTextView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        let w = geo.size.width
+                        if w > 100 && abs(interaction.contentWidth - w) > 8 {
+                            interaction.contentWidth = w
+                        }
+                    }
+                    .onChange(of: geo.size.width) { w in
+                        if w > 100 && abs(interaction.contentWidth - w) > 8 {
+                            interaction.contentWidth = w
+                        }
+                    }
+            }
+        )
         .environment(\.openURL, OpenURLAction { url in
-            if url.scheme == "mdfootnote", let fid = url.host ?? url.path.split(separator: "/").last.map(String.init) {
-                let decoded = fid.removingPercentEncoding ?? fid
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    interaction.activeFootnoteId = (interaction.activeFootnoteId == decoded) ? nil : decoded
-                }
-                return .handled
-            }
-            if let media = MediaLinkParser.parse(urlString: url.absoluteString) {
-                MediaPlayerPanelController.shared.play(media: media)
-                return .handled
-            }
-            if url.scheme == "http" || url.scheme == "https" {
-                WebPreviewPanelController.shared.show(url: url, palette: palette)
-                return .handled
-            }
-            return .systemAction
+            handleOpenURL(url) ? .handled : .systemAction
         })
+    }
+
+    @discardableResult
+    private func handleOpenURL(_ url: URL) -> Bool {
+        if url.scheme == "mdfootnote", let fid = url.host ?? url.path.split(separator: "/").last.map(String.init) {
+            let decoded = fid.removingPercentEncoding ?? fid
+            withAnimation(.easeInOut(duration: 0.15)) {
+                interaction.activeFootnoteId = (interaction.activeFootnoteId == decoded) ? nil : decoded
+            }
+            return true
+        }
+        if let media = MediaLinkParser.parse(urlString: url.absoluteString) {
+            MediaPlayerPanelController.shared.play(media: media)
+            return true
+        }
+        if url.scheme == "http" || url.scheme == "https" {
+            WebPreviewPanelController.shared.show(url: url, palette: palette)
+            return true
+        }
+        return false
     }
 
     @ViewBuilder
@@ -139,14 +161,15 @@ struct MarkdownTextView: View {
     private static func groupSegments(_ blocks: [MarkdownBlock]) -> [MarkdownRenderSegment] {
         var segments: [MarkdownRenderSegment] = []
         var proseBuffer: [MarkdownBlock] = []
+        var proseStartIndex: Int = 0
 
         func flushProse() {
             guard let first = proseBuffer.first else { return }
-            segments.append(.prose(id: first.id, blocks: proseBuffer))
+            segments.append(.prose(id: first.id, blocks: proseBuffer, isAtStart: proseStartIndex == 0))
             proseBuffer.removeAll(keepingCapacity: true)
         }
 
-        for b in blocks {
+        for (index, b) in blocks.enumerated() {
             switch b {
             case .code(let id, let lang, let code):
                 flushProse()
@@ -169,7 +192,10 @@ struct MarkdownTextView: View {
             case .media(let id, let media):
                 flushProse()
                 segments.append(.media(id: id, media: media))
-            case .heading, .quote, .taskItem, .listItem, .divider, .paragraph:
+            case .heading, .quote, .divider, .listItem, .taskItem, .paragraph:
+                if proseBuffer.isEmpty {
+                    proseStartIndex = index
+                }
                 proseBuffer.append(b)
             }
         }
@@ -179,28 +205,44 @@ struct MarkdownTextView: View {
 
     @ViewBuilder
     private func renderSegment(_ segment: MarkdownRenderSegment, activeOccurrenceInSegment: Int?) -> some View {
-        let baseColor = Color(hex: textColorHex ?? palette.text)
+        let baseColorHex = textColorHex ?? palette.text
+        let baseColor = Color(hex: baseColorHex)
         switch segment {
-        case .prose(_, let blocks):
-            let combined = Self.applySearchHighlight(
-                buildProseAttributedString(blocks, baseColor: baseColor),
-                query: searchQuery,
-                isDark: palette.isDark,
-                activeOccurrenceIndex: activeOccurrenceInSegment
+        case .prose(_, let blocks, let isAtStart):
+            let built = MarkdownProseLayoutEngine.build(
+                blocks: blocks,
+                palette: palette,
+                fontSize: fontSize,
+                baseColorHex: baseColorHex,
+                searchQuery: searchQuery,
+                activeOccurrenceIndex: activeOccurrenceInSegment,
+                isAtMessageStart: isAtStart
             )
-            Text(combined)
-                .lineSpacing(7)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(activeAnchorReader(
-                    activeInSegment: activeOccurrenceInSegment,
-                    inText: String(combined.characters)
-                ))
+            SelectableMarkdownProseView(
+                attributedString: built.attributed,
+                decorations: built.decorations,
+                palette: palette,
+                onOpenURL: { url in
+                    if !handleOpenURL(url) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            )
+            .clipped()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(activeAnchorReader(
+                activeInSegment: activeOccurrenceInSegment,
+                inText: built.plainText
+            ))
 
         case .code(_, let lang, let code):
             if lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mermaid" {
-                MermaidDiagramCardView(code: code, palette: palette, fontSize: fontSize)
+                MermaidDiagramCardView(
+                    code: code,
+                    palette: palette,
+                    fontSize: fontSize,
+                    availableWidth: max(200, interaction.contentWidth - 16)
+                )
             } else {
                 CodeBlockCardView(
                     language: lang,
@@ -284,9 +326,17 @@ struct MarkdownTextView: View {
         for seg in segments {
             let count: Int
             switch seg {
-            case .prose(_, let blocks):
-                let plain = String(buildProseAttributedString(blocks, baseColor: baseColor).characters)
-                count = AISessionSearchHelper.occurrenceCount(of: query, in: plain)
+            case .prose(_, let blocks, let isAtStart):
+                let built = MarkdownProseLayoutEngine.build(
+                    blocks: blocks,
+                    palette: palette,
+                    fontSize: fontSize,
+                    baseColorHex: textColorHex ?? palette.text,
+                    searchQuery: "",
+                    activeOccurrenceIndex: nil,
+                    isAtMessageStart: isAtStart
+                )
+                count = AISessionSearchHelper.occurrenceCount(of: query, in: built.plainText)
             case .code(_, let lang, let code):
                 if lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mermaid" {
                     count = 0
@@ -327,11 +377,17 @@ struct MarkdownTextView: View {
     ) -> some View {
         let colCount = max(headers.count, rows.map(\.count).max() ?? 0)
         let cellFontSize = max(11.5, fontSize - 1)
-        let colWidths = computeTableColumnWidths(
+        let allowScroll = colCount >= 5
+        let rawColWidths = computeTableColumnWidths(
             colCount: colCount,
             headers: headers,
             rows: rows,
             fontSize: cellFontSize
+        )
+        let colWidths = ChineseTypography.fittedTableColumnWidths(
+            preferredWidths: rawColWidths,
+            containerWidth: max(320, interaction.contentWidth),
+            allowHorizontalScroll: allowScroll
         )
         let totalWidth = colWidths.reduce(0, +)
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -359,8 +415,7 @@ struct MarkdownTextView: View {
             return ([:], [:])
         }()
 
-        return ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
+        let tableView = VStack(alignment: .leading, spacing: 0) {
                 if colCount > 0 {
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(0..<colCount, id: \.self) { cIdx in
@@ -372,18 +427,24 @@ struct MarkdownTextView: View {
                                 color: Color(hex: palette.textStrong),
                                 activeOccurrenceIndex: cellActiveMap.header[cIdx]
                             )
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
                             .frame(width: colWidths[cIdx], alignment: .leading)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    .background(Color(hex: palette.text).opacity(0.04))
+                    .background(Color(hex: palette.text).opacity(palette.isDark ? 0.06 : 0.045))
+
+                    Rectangle()
+                        .fill(Color(hex: palette.divider))
+                        .frame(width: totalWidth, height: 1.5)
 
                     ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, row in
-                        Rectangle()
-                            .fill(Color(hex: palette.divider))
-                            .frame(width: totalWidth, height: 1)
+                        if rIdx > 0 {
+                            Rectangle()
+                                .fill(Color(hex: palette.divider).opacity(0.55))
+                                .frame(width: totalWidth, height: 1)
+                        }
                         HStack(alignment: .top, spacing: 0) {
                             ForEach(0..<colCount, id: \.self) { cIdx in
                                 let cell = cIdx < row.count ? row[cIdx] : ""
@@ -394,37 +455,32 @@ struct MarkdownTextView: View {
                                     color: baseColor,
                                     activeOccurrenceIndex: cellActiveMap.cells["\(rIdx):\(cIdx)"]
                                 )
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
                                 .frame(width: colWidths[cIdx], alignment: .leading)
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
-                        .background(rIdx % 2 == 1 ? Color(hex: palette.text).opacity(0.025) : Color.clear)
+                        .background(rIdx % 2 == 1 ? Color(hex: palette.text).opacity(palette.isDark ? 0.025 : 0.018) : Color.clear)
                     }
                 }
             }
             .frame(width: totalWidth, alignment: .leading)
-            .overlay(
-                GeometryReader { geo in
-                    Path { path in
-                        var x: CGFloat = 0
-                        for cIdx in 0..<max(0, colWidths.count - 1) {
-                            x += colWidths[cIdx]
-                            path.move(to: CGPoint(x: x, y: 0))
-                            path.addLine(to: CGPoint(x: x, y: geo.size.height))
-                        }
-                    }
-                    .stroke(Color(hex: palette.divider), lineWidth: 1)
-                }
-                .allowsHitTesting(false)
-            )
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(Color(hex: palette.borderLight), lineWidth: 1)
             )
-            .padding(.vertical, 2)
+            .padding(.vertical, 4)
+
+        return Group {
+            if allowScroll {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    tableView
+                }
+            } else {
+                tableView
+            }
         }
     }
 
@@ -479,7 +535,8 @@ struct MarkdownTextView: View {
             activeOccurrenceIndex: activeOccurrenceIndex
         )
         return Text(attr)
-            .lineSpacing(4)
+            .lineSpacing(max(4, ChineseTypography.lineSpacing(for: size) - 2))
+            .tracking(0.15)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -493,15 +550,8 @@ struct MarkdownTextView: View {
         guard colCount > 0 else { return [] }
         let headerFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
         let bodyFont = NSFont.systemFont(ofSize: fontSize, weight: .regular)
-        let horizontalPadding: CGFloat = 26
-        let minColWidth: CGFloat = 72
-        let maxColWidth: CGFloat
-        switch colCount {
-        case 1...2: maxColWidth = 380
-        case 3: maxColWidth = 280
-        case 4: maxColWidth = 250
-        default: maxColWidth = 240
-        }
+        let horizontalPadding: CGFloat = 30
+        let minColWidth: CGFloat = 88
 
         func maxLineWidth(_ s: String, font: NSFont) -> CGFloat {
             let cleaned = Self.normalizeHTMLBreaks(s)
@@ -526,7 +576,8 @@ struct MarkdownTextView: View {
             for row in rows where c < row.count {
                 maxW = max(maxW, maxLineWidth(row[c], font: bodyFont))
             }
-            widths[c] = min(maxColWidth, maxW)
+            let isLongCol = maxW > 260
+            widths[c] = ChineseTypography.tableColumnWidth(preferredWidth: maxW, isLongTextColumn: isLongCol)
         }
         return widths
     }
@@ -716,7 +767,10 @@ struct MarkdownTextView: View {
             guard !buffer.isEmpty else { return }
             var seg = AttributedString(buffer)
             var font = Font.system(size: size, weight: bold ? .semibold : .regular)
-            if italic { font = font.italic() }
+            // Avoid synthetic oblique on CJK text (PingFang SC has no true italic face).
+            if ChineseTypography.shouldApplyItalic(to: buffer, requestedItalic: italic) {
+                font = font.italic()
+            }
             seg.font = font
             seg.foregroundColor = bold ? Color(hex: palette.textStrong) : baseColor
             if strike { seg.strikethroughStyle = .single }
@@ -740,9 +794,10 @@ struct MarkdownTextView: View {
                 if let closeIdx = raw[afterOpen...].firstIndex(of: "`"), closeIdx > afterOpen {
                     flushBuffer()
                     var codeSeg = AttributedString(String(raw[afterOpen..<closeIdx]))
-                    codeSeg.font = .system(size: max(11, size - 1), design: .monospaced)
-                    codeSeg.foregroundColor = Color(hex: palette.accentText)
-                    codeSeg.backgroundColor = Color(hex: palette.text).opacity(palette.isDark ? 0.14 : 0.06)
+                    codeSeg.font = .system(size: ChineseTypography.inlineCodeFontSize(for: size), design: .monospaced)
+                    // Calm neutral ink keeps blue strictly reserved for clickable links.
+                    codeSeg.foregroundColor = Color(hex: palette.isDark ? "#CBD5E1" : "#475467")
+                    codeSeg.backgroundColor = Color(hex: palette.text).opacity(palette.isDark ? 0.10 : 0.04)
                     result.append(codeSeg)
                     idx = raw.index(after: closeIdx)
                     continue

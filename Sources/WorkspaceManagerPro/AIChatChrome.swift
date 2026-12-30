@@ -141,6 +141,8 @@ struct ScrollPositionBridge: NSViewRepresentable {
     let onScrollChanged: (CGFloat, Bool) -> Void
     let onScrollUp: () -> Void
     let onDocumentHeightChanged: () -> Void
+    var onScrollChangedWithView: ((NSScrollView, CGFloat, Bool) -> Void)? = nil
+    var onUserScroll: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> NSView {
         let view = ScrollDetectNSView()
@@ -148,6 +150,8 @@ struct ScrollPositionBridge: NSViewRepresentable {
         view.onScrollChanged = onScrollChanged
         view.onScrollUp = onScrollUp
         view.onDocumentHeightChanged = onDocumentHeightChanged
+        view.onScrollChangedWithView = onScrollChangedWithView
+        view.onUserScroll = onUserScroll
         return view
     }
 
@@ -157,6 +161,8 @@ struct ScrollPositionBridge: NSViewRepresentable {
         v.onScrollChanged = onScrollChanged
         v.onScrollUp = onScrollUp
         v.onDocumentHeightChanged = onDocumentHeightChanged
+        v.onScrollChangedWithView = onScrollChangedWithView
+        v.onUserScroll = onUserScroll
     }
 
     private final class ScrollDetectNSView: NSView {
@@ -164,6 +170,8 @@ struct ScrollPositionBridge: NSViewRepresentable {
         var onScrollChanged: ((CGFloat, Bool) -> Void)?
         var onScrollUp: (() -> Void)?
         var onDocumentHeightChanged: (() -> Void)?
+        var onScrollChangedWithView: ((NSScrollView, CGFloat, Bool) -> Void)?
+        var onUserScroll: (() -> Void)?
         private var wheelMonitor: Any?
         private var boundsObserver: NSObjectProtocol?
         private var docFrameObserver: NSObjectProtocol?
@@ -172,6 +180,8 @@ struct ScrollPositionBridge: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window != nil {
+                // Attach synchronously when available to eliminate the 1-frame flash at y = 0.
+                attachScrollViewIfNeeded()
                 DispatchQueue.main.async { [weak self] in
                     self?.attachScrollViewIfNeeded()
                 }
@@ -180,13 +190,17 @@ struct ScrollPositionBridge: NSViewRepresentable {
                         guard let self = self,
                               let win = self.window,
                               ev.window === win,
-                              ev.scrollingDeltaY > 2 else {
+                              abs(ev.scrollingDeltaY) > 0.5 else {
                             return ev
                         }
                         let pt = self.convert(ev.locationInWindow, from: nil)
                         if self.bounds.contains(pt) {
+                            let scrolledUp = ev.scrollingDeltaY > 2
                             DispatchQueue.main.async {
-                                self.onScrollUp?()
+                                self.onUserScroll?()
+                                if scrolledUp {
+                                    self.onScrollUp?()
+                                }
                             }
                         }
                         return ev
@@ -199,8 +213,9 @@ struct ScrollPositionBridge: NSViewRepresentable {
 
         private func attachScrollViewIfNeeded() {
             guard let sv = enclosingScrollView else { return }
-            onAttachScrollView?(sv)
-            if boundsObserver == nil {
+            let firstAttach = (boundsObserver == nil)
+            if firstAttach {
+                onAttachScrollView?(sv)
                 sv.contentView.postsBoundsChangedNotifications = true
                 boundsObserver = NotificationCenter.default.addObserver(
                     forName: NSView.boundsDidChangeNotification,
@@ -209,10 +224,14 @@ struct ScrollPositionBridge: NSViewRepresentable {
                 ) { [weak self, weak sv] _ in
                     guard let self = self, let sv = sv, let docView = sv.documentView else { return }
                     let y = sv.contentView.bounds.origin.y
-                    let maxY = max(0, docView.bounds.height - sv.contentView.bounds.height)
-                    let atBottom = (maxY - y) <= 24
+                    let atBottom = SessionScrollPolicy.isAtBottom(
+                        y: y,
+                        documentHeight: docView.bounds.height,
+                        viewportHeight: sv.contentView.bounds.height
+                    )
                     DispatchQueue.main.async {
                         self.onScrollChanged?(y, atBottom)
+                        self.onScrollChangedWithView?(sv, y, atBottom)
                     }
                 }
             }
@@ -226,11 +245,9 @@ struct ScrollPositionBridge: NSViewRepresentable {
                 ) { [weak self, weak docView] _ in
                     guard let self = self, let docView = docView else { return }
                     let h = docView.bounds.height
-                    if abs(h - self.lastDocHeight) > 1 {
+                    if abs(h - self.lastDocHeight) > 4 {
                         self.lastDocHeight = h
-                        DispatchQueue.main.async {
-                            self.onDocumentHeightChanged?()
-                        }
+                        self.onDocumentHeightChanged?()
                     }
                 }
             }

@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.9"
+public let APP_VERSION = "1.2.10"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,18 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.10",
+        date: "2026-12-30",
+        items: [
+            "中文阅读排版全面升级：引入 TextKit 1 原生可选中跨块排版引擎（`MarkdownProseLayoutEngine` + `SelectableMarkdownProseView`），优化中英混排字距/行高、禁用中文伪斜体、标题上大下小节奏、740pt 舒适阅读宽、圆角紧贴行内代码胶囊与无边框左竖条 Callout。",
+            "表格防裁切与装饰精准绘制：4 列以内表格按可用宽度等比收敛不截断，连续引用竖条、分割线、H1 下划线与代码胶囊全部基于精确字形矩形绘制，彻底解决跨块拖选失效与排版重叠问题。",
+            "Mermaid 与 LaTeX 单常驻渲染器：新增离屏共享 `DiagramRenderWorker`（JS/CSS 进程内仅编译一次），将 Mermaid 流程图与 KaTeX 公式渲染为精准 2x Retina 图像并支持缓存秒开；修复 negative/偏移 `viewBox` 白边与 Retina 屏误拍 4x 大图导致的内存暴涨。",
+            "图表自适应布局重构：基于确定性尺寸算法锁定精确宽高（杜绝 SwiftUI 挤压与大片白边），完整适应卡片且永不放大；缩放低于 85% 时自动提供「1:1 原图 / 适应卡片」双向滚动切换，点击仍支持无损矢量大图预览。",
+            "会话滚动位置策略：重构为进程级内存记忆 + 同步挂载恢复，重启 App 后初次进入已有会话自动定位到底部，运行期间切换会话及标签页均精确记忆各自滚动位置。",
+            "自动化测试扩展：新增 `ProseLayoutTests`、`DiagramLayoutTests`（220 组穷举不变量）与 `SessionScrollPolicyTests`，全部 10 组测试套件通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.9",
         date: "2026-12-30",

@@ -37,20 +37,16 @@ struct CalloutBlockView: View {
             }
         }
         .padding(.leading, 15)
-        .padding(.trailing, 12)
+        .padding(.trailing, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accent.opacity(palette.isDark ? 0.11 : 0.06))
+        .background(accent.opacity(palette.isDark ? 0.08 : 0.038))
         .overlay(alignment: .leading) {
             Rectangle()
-                .fill(accent)
-                .frame(width: 3.5)
+                .fill(accent.opacity(palette.isDark ? 0.80 : 0.72))
+                .frame(width: 3)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(accent.opacity(0.28), lineWidth: 1)
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 

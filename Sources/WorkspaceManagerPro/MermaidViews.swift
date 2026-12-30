@@ -10,12 +10,14 @@ private final class CachedMermaidSVG: NSObject {
     let isDark: Bool
     let svg: String
     let height: CGFloat
+    let image: NSImage?
 
-    init(code: String, isDark: Bool, svg: String, height: CGFloat) {
+    init(code: String, isDark: Bool, svg: String, height: CGFloat, image: NSImage? = nil) {
         self.code = code
         self.isDark = isDark
         self.svg = svg
         self.height = height
+        self.image = image
     }
 }
 
@@ -39,27 +41,44 @@ private enum MermaidSVGCache {
         return entry
     }
 
-    static func set(code: String, isDark: Bool, svg: String, height: CGFloat) {
-        let entry = CachedMermaidSVG(code: code, isDark: isDark, svg: svg, height: height)
+    static func set(code: String, isDark: Bool, svg: String, height: CGFloat, image: NSImage? = nil) {
+        let entry = CachedMermaidSVG(code: code, isDark: isDark, svg: svg, height: height, image: image)
         cache.setObject(entry, forKey: key(code: code, isDark: isDark))
     }
 }
 
 private final class MermaidCardState: ObservableObject {
     @Published var showSource: Bool = false
-    @Published var renderedHeight: CGFloat = 180
+    @Published var actualSizeMode: Bool = false
+    @Published var renderedHeight: CGFloat = 140
+    @Published var renderedImage: NSImage? = nil
+    @Published var isLoading: Bool = false
     @Published var renderFailed: Bool = false
     @Published var copied: Bool = false
+    var loadedKey: String = ""
 }
 
 struct MermaidDiagramCardView: View {
     let code: String
     let palette: ThemePalette
     let fontSize: CGFloat
+    var availableWidth: CGFloat = 684
 
     @StateObject private var state = MermaidCardState()
+    private static let maxInlineFitHeight: CGFloat = 620
 
     var body: some View {
+        let cached = MermaidSVGCache.get(code: code, isDark: palette.isDark)
+        let displayImage = state.renderedImage ?? cached?.image
+        let plan: ChineseTypography.DiagramDisplayPlan? = displayImage.map {
+            ChineseTypography.planDiagramDisplay(
+                naturalSize: $0.size,
+                containerWidth: max(200, availableWidth),
+                maxHeight: Self.maxInlineFitHeight
+            )
+        }
+        let canToggleActualSize = (plan?.canToggleActualSize == true) && !state.showSource && !state.renderFailed
+
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
@@ -70,6 +89,26 @@ struct MermaidDiagramCardView: View {
                     .foregroundColor(Color(hex: palette.textSec))
 
                 Spacer()
+
+                if canToggleActualSize {
+                    Button {
+                        state.actualSizeMode.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: state.actualSizeMode ? "arrow.down.right.and.arrow.up.left" : "1.square")
+                                .font(.system(size: 10))
+                            Text(state.actualSizeMode ? "适应卡片" : "1:1 原图")
+                        }
+                        .font(.system(size: max(10.5, fontSize - 3)))
+                        .foregroundColor(Color(hex: state.actualSizeMode ? palette.accentText : palette.textSec))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: state.actualSizeMode ? palette.accentTint : palette.bgWin).opacity(state.actualSizeMode ? 1 : 0.6))
+                        .cornerRadius(5)
+                    }
+                    .buttonStyle(.plain)
+                    .help(state.actualSizeMode ? "完整缩放以适应阅读区宽度" : "按 1:1 原始比例滚动查看细节")
+                }
 
                 if !state.renderFailed {
                     Button {
@@ -150,37 +189,114 @@ struct MermaidDiagramCardView: View {
                 .background(Color(hex: palette.isDark ? "#12151B" : "#F8F9FB"))
             }
 
-            let cachedHeight = MermaidSVGCache.get(code: code, isDark: palette.isDark)?.height
-            MermaidWebView(
-                code: code,
-                isDark: palette.isDark,
-                onHeightChanged: { h in
-                    state.renderedHeight = max(120, min(2400, h))
-                },
-                onRenderFailed: { failed in
-                    state.renderFailed = failed
+            if !state.showSource && !state.renderFailed {
+                Group {
+                    if let img = displayImage, let plan {
+                        let naturalW = plan.naturalSize.width
+                        let naturalH = plan.naturalSize.height
+                        if state.actualSizeMode {
+                            let viewportH = ChineseTypography.actualDiagramViewportHeight(
+                                naturalHeight: naturalH,
+                                maxHeight: Self.maxInlineFitHeight
+                            )
+                            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                                Image(nsImage: img)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: naturalW, height: naturalH)
+                                    .padding(8)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        MermaidPreviewPanelController.shared.show(code: code, palette: palette)
+                                    }
+                                    .help("可自由滚动查看细节，点击放大查看矢量大图")
+                            }
+                            .frame(height: viewportH)
+                        } else {
+                            // Use exact computed dimensions so SwiftUI cannot compress or pad the diagram.
+                            Image(nsImage: img)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: plan.displaySize.width, height: plan.displaySize.height)
+                                .padding(.vertical, plan.verticalPadding)
+                                .padding(.horizontal, 8)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    MermaidPreviewPanelController.shared.show(code: code, palette: palette)
+                                }
+                                .help("点击放大查看矢量大图")
+                        }
+                    } else {
+                        let estH = ChineseTypography.estimateDiagramPlaceholderHeight(for: code)
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.75)
+                            Text("正在渲染图表…")
+                                .font(.system(size: max(11.5, fontSize - 2)))
+                                .foregroundColor(Color(hex: palette.textMuted))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: estH)
+                    }
                 }
-            )
-            .frame(height: (state.showSource || state.renderFailed) ? 0 : (cachedHeight.map { max(120, min(2400, $0)) } ?? state.renderedHeight))
-            .opacity((state.showSource || state.renderFailed) ? 0 : 1)
-            .clipped()
-            .background(Color(hex: palette.isDark ? "#12151B" : "#FFFFFF"))
+                .transaction { $0.animation = nil }
+                .background(Color(hex: palette.isDark ? "#12151B" : "#FFFFFF"))
+            }
+        }
+        .transaction { $0.animation = nil }
+        .onAppear {
+            triggerWorkerRenderIfNeeded()
         }
         .onChange(of: code) { _ in
-            if state.renderFailed {
-                state.renderFailed = false
-            }
+            state.renderFailed = false
+            triggerWorkerRenderIfNeeded()
         }
         .onChange(of: palette.isDark) { _ in
-            if state.renderFailed {
-                state.renderFailed = false
-            }
+            state.renderFailed = false
+            triggerWorkerRenderIfNeeded()
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color(hex: palette.borderLight), lineWidth: 1)
         )
+    }
+
+    private func triggerWorkerRenderIfNeeded() {
+        let key = "\(palette.isDark ? 1 : 0)|\(code.hashValue)|\(code.count)"
+        // Avoid mutating @Published state on cache hits — body already renders the cached NSImage on frame 1.
+        if MermaidSVGCache.get(code: code, isDark: palette.isDark)?.image != nil {
+            state.loadedKey = key
+            return
+        }
+        if state.loadedKey == key && state.isLoading { return }
+        state.loadedKey = key
+        state.isLoading = true
+        let codeSnap = code
+        let isDarkSnap = palette.isDark
+        let initOpts = MermaidWebView.mermaidInitOptions(isDark: isDarkSnap)
+        let extraCSS = MermaidWebView.mermaidExtraCSS(isDark: isDarkSnap)
+        Task { @MainActor in
+            let res = await DiagramRenderWorker.shared.renderMermaid(
+                code: codeSnap,
+                isDark: isDarkSnap,
+                initOptions: initOpts,
+                extraCSS: extraCSS
+            )
+            guard self.state.loadedKey == key else { return }
+            self.state.isLoading = false
+            if let res {
+                MermaidSVGCache.set(code: codeSnap, isDark: isDarkSnap, svg: res.svg, height: res.height, image: res.image)
+                self.state.renderedImage = res.image
+                self.state.renderedHeight = max(80, min(2400, res.height))
+                self.state.renderFailed = false
+            } else {
+                self.state.renderFailed = true
+            }
+        }
     }
 }
 
@@ -192,16 +308,7 @@ enum WebKitWarmup {
     static func warmUpIfNeeded() {
         guard !didWarmUp else { return }
         didWarmUp = true
-        DispatchQueue.global(qos: .utility).async {
-            _ = MermaidWebView.cachedMermaidJS
-            _ = KaTeXWebView.cachedKatexAssets
-        }
-        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
-        wv.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: nil)
-        warmupWebView = wv
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            warmupWebView = nil
-        }
+        DiagramRenderWorker.shared.warmUpIfNeeded()
     }
 }
 
@@ -410,7 +517,7 @@ private struct MermaidWebView: NSViewRepresentable {
               startOnLoad: false,
               theme: 'base',
               securityLevel: 'loose',
-              flowchart: { curve: 'basis', padding: 14, nodeSpacing: 42, rankSpacing: 50, htmlLabels: true },
+              flowchart: { curve: 'basis', padding: 10, nodeSpacing: 26, rankSpacing: 34, htmlLabels: true, useMaxWidth: false },
               themeVariables: {
                 darkMode: true,
                 background: '#12151B',
@@ -438,7 +545,7 @@ private struct MermaidWebView: NSViewRepresentable {
               startOnLoad: false,
               theme: 'base',
               securityLevel: 'loose',
-              flowchart: { curve: 'basis', padding: 14, nodeSpacing: 42, rankSpacing: 50, htmlLabels: true },
+              flowchart: { curve: 'basis', padding: 10, nodeSpacing: 26, rankSpacing: 34, htmlLabels: true, useMaxWidth: false },
               themeVariables: {
                 darkMode: false,
                 background: '#FFFFFF',

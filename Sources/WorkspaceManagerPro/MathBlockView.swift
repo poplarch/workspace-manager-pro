@@ -3,23 +3,25 @@ import SwiftUI
 import WebKit
 import WorkspaceManagerCore
 
-private final class CachedKaTeXHeight: NSObject {
+private final class CachedKaTeXEntry: NSObject {
     let latex: String
     let isDark: Bool
     let fontSize: CGFloat
     let height: CGFloat
+    let image: NSImage?
 
-    init(latex: String, isDark: Bool, fontSize: CGFloat, height: CGFloat) {
+    init(latex: String, isDark: Bool, fontSize: CGFloat, height: CGFloat, image: NSImage? = nil) {
         self.latex = latex
         self.isDark = isDark
         self.fontSize = fontSize
         self.height = height
+        self.image = image
     }
 }
 
-private enum KaTeXHeightCache {
-    static let cache: NSCache<NSString, CachedKaTeXHeight> = {
-        let c = NSCache<NSString, CachedKaTeXHeight>()
+private enum KaTeXRenderCache {
+    static let cache: NSCache<NSString, CachedKaTeXEntry> = {
+        let c = NSCache<NSString, CachedKaTeXEntry>()
         c.countLimit = 200
         return c
     }()
@@ -28,26 +30,29 @@ private enum KaTeXHeightCache {
         "\(isDark ? 1 : 0)|\(Int(fontSize))|\(latex.count)|\(latex.hashValue)" as NSString
     }
 
-    static func get(latex: String, isDark: Bool, fontSize: CGFloat) -> CGFloat? {
+    static func get(latex: String, isDark: Bool, fontSize: CGFloat) -> CachedKaTeXEntry? {
         guard let entry = cache.object(forKey: key(latex: latex, isDark: isDark, fontSize: fontSize)),
               entry.latex == latex,
               entry.isDark == isDark,
               Int(entry.fontSize) == Int(fontSize) else {
             return nil
         }
-        return entry.height
+        return entry
     }
 
-    static func set(latex: String, isDark: Bool, fontSize: CGFloat, height: CGFloat) {
-        let entry = CachedKaTeXHeight(latex: latex, isDark: isDark, fontSize: fontSize, height: height)
+    static func set(latex: String, isDark: Bool, fontSize: CGFloat, height: CGFloat, image: NSImage?) {
+        let entry = CachedKaTeXEntry(latex: latex, isDark: isDark, fontSize: fontSize, height: height, image: image)
         cache.setObject(entry, forKey: key(latex: latex, isDark: isDark, fontSize: fontSize))
     }
 }
 
 private final class MathBlockState: ObservableObject {
-    @Published var renderedHeight: CGFloat = 68
+    @Published var renderedHeight: CGFloat = 60
+    @Published var renderedImage: NSImage? = nil
+    @Published var isLoading: Bool = false
     @Published var showSource: Bool = false
     @Published var renderFailed: Bool = false
+    var loadedKey: String = ""
 }
 
 struct MathBlockCardView: View {
@@ -109,29 +114,81 @@ struct MathBlockCardView: View {
                 }
                 .background(Color(hex: palette.isDark ? "#161B22" : "#F6F8FA"))
             } else {
-                let cachedHeight = KaTeXHeightCache.get(latex: latex, isDark: palette.isDark, fontSize: fontSize)
-                KaTeXWebView(
-                    latex: latex,
-                    isDark: palette.isDark,
-                    fontSize: fontSize,
-                    onHeightChanged: { h in
-                        let clamped = max(52, min(420, h))
-                        KaTeXHeightCache.set(latex: latex, isDark: palette.isDark, fontSize: fontSize, height: clamped)
-                        state.renderedHeight = clamped
-                    },
-                    onRenderFailed: { failed in
-                        state.renderFailed = failed
+                let cached = KaTeXRenderCache.get(latex: latex, isDark: palette.isDark, fontSize: fontSize)
+                let displayImage = state.renderedImage ?? cached?.image
+                Group {
+                    if let img = displayImage {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: img.size.width, alignment: .center)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    } else {
+                        Text(InlineLaTeXFormatter.formatInline(latex))
+                            .font(.system(size: max(13, fontSize), design: .serif).italic())
+                            .foregroundColor(Color(hex: palette.textSec))
+                            .padding(.vertical, 12)
+                            .padding(.horizontal, 14)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     }
-                )
-                .frame(height: cachedHeight ?? state.renderedHeight)
+                }
+                .transaction { $0.animation = nil }
                 .background(Color(hex: palette.isDark ? "#12151B" : "#FFFFFF"))
             }
+        }
+        .transaction { $0.animation = nil }
+        .onAppear {
+            triggerWorkerRenderIfNeeded()
+        }
+        .onChange(of: latex) { _ in
+            state.renderFailed = false
+            triggerWorkerRenderIfNeeded()
+        }
+        .onChange(of: palette.isDark) { _ in
+            state.renderFailed = false
+            triggerWorkerRenderIfNeeded()
+        }
+        .onChange(of: fontSize) { _ in
+            triggerWorkerRenderIfNeeded()
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color(hex: palette.borderLight), lineWidth: 1)
         )
+    }
+
+    private func triggerWorkerRenderIfNeeded() {
+        let key = "\(palette.isDark ? 1 : 0)|\(Int(fontSize))|\(latex.hashValue)|\(latex.count)"
+        // Avoid mutating @Published state on cache hits — body already renders the cached NSImage on frame 1.
+        if KaTeXRenderCache.get(latex: latex, isDark: palette.isDark, fontSize: fontSize)?.image != nil {
+            state.loadedKey = key
+            return
+        }
+        if state.loadedKey == key && state.isLoading { return }
+        state.loadedKey = key
+        state.isLoading = true
+        let latexSnap = latex
+        let isDarkSnap = palette.isDark
+        let fontSnap = fontSize
+        Task { @MainActor in
+            let res = await DiagramRenderWorker.shared.renderKaTeX(
+                latex: latexSnap,
+                isDark: isDarkSnap,
+                fontSize: fontSnap
+            )
+            guard self.state.loadedKey == key else { return }
+            self.state.isLoading = false
+            if let res {
+                KaTeXRenderCache.set(latex: latexSnap, isDark: isDarkSnap, fontSize: fontSnap, height: res.height, image: res.image)
+                self.state.renderedImage = res.image
+                self.state.renderedHeight = max(44, min(420, res.height))
+                self.state.renderFailed = false
+            } else {
+                self.state.renderFailed = true
+            }
+        }
     }
 }
 

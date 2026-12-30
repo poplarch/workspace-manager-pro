@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v1.2.10 (2026-12-30)
+
+- **中文阅读排版全面升级**：引入 TextKit 1 原生可选中跨块排版引擎（`MarkdownProseLayoutEngine` + `SelectableMarkdownProseView`），优化中英混排字距/行高、禁用中文伪斜体、标题上大下小节奏、`740pt` 舒适阅读宽、紧贴字形的圆角行内代码胶囊与无边框左竖条 Callout。
+- **表格防裁切与装饰精准绘制**：4 列以内表格按可用宽度等比收敛不截断，连续引用竖条、分割线、H1 下划线与代码胶囊均基于字形矩形绘制，彻底解决跨块拖选失效与排版重叠。
+- **Mermaid 与 LaTeX 单常驻渲染器**：新增共享离屏 `DiagramRenderWorker`（JS/CSS 进程内仅编译一次），将 Mermaid 流程图与 KaTeX 公式渲染为精准 2x Retina 图像并复用缓存；修复负坐标/偏移 `viewBox` 多余白边以及 Retina 屏误拍 4x 超大图问题。
+- **图表自适应布局重构**：新增确定性 `planDiagramDisplay` 算法并锁定精确宽高，杜绝 SwiftUI 挤压或上下留大白边；小图永不放大，缩放低于 `85%` 时自动提供「1:1 原图 / 适应卡片」双向滚动切换，点击仍支持无损矢量大图预览。
+- **会话滚动定位与记忆**：新增 `SessionScrollPolicy`，重启后初次进入已有会话自动定位到底部，运行期间切换会话及顶部标签页均精确记忆各自滚动位置，并消除新旧 `NSScrollView` 挂载竞态。
+- **自动化测试扩展**：新增 `ProseLayoutTests`、`DiagramLayoutTests`（含 19 组真实图表几何与 220 组穷举不变量）及 `SessionScrollPolicyTests`，全部 10 组测试套件通过。
+
 ## v1.2.9 (2026-12-30)
 
 - **接入官方 ACP 无头协议**：默认优先通过本机 `agy acp --stdio` 复用 Google AI Pro 订阅额度（支持参考 PopAgent 的自定义路径、参数、环境变量与 `--sandbox` 开关），采用单常驻进程复用 + 15 分钟空闲回收 + 崩溃自愈；绝不读取认证凭据，工具权限请求默认安全拒绝。遇额度上限时弹窗提示，**仅在已配置备用 Gemini API Key 时**才提供「改用 API Key 重试」（仅限当次请求，不修改默认模式）。

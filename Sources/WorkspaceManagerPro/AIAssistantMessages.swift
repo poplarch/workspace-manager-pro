@@ -216,7 +216,7 @@ private struct AIMessageRow: View, Equatable {
                         text: msg.content,
                         palette: pal,
                         fontSize: fontSize,
-                        textColorHex: pal.isDark ? nil : "#2B3038",
+                        textColorHex: pal.isDark ? nil : "#333A42",
                         searchQuery: searchQuery,
                         activeOccurrenceIndex: activeOccurrenceIndex,
                         messageId: msg.id

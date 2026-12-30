@@ -104,5 +104,90 @@ enum MarkdownAndMediaTests {
         let cells = MarkdownParser.splitTableRow("| 61.1<br>证件 | a \\| b | `c` |")
         expectEqual(cells, ["61.1<br>证件", "a | b", "`c`"], "splitTableRow preserves escaped pipes")
         print("  [PASS] table_row_escaped_pipes")
+
+        // 6. ChineseTypography rules
+        expect(ChineseTypography.containsCJK("你好"), "detects Han ideographs")
+        expect(ChineseTypography.containsCJK("「引号」"), "detects CJK punctuation")
+        expect(!ChineseTypography.containsCJK("Hello World 123"), "pure Latin is not CJK")
+
+        expect(!ChineseTypography.shouldApplyItalic(to: "这段中文不应该斜体", requestedItalic: true), "disables faux-italic on CJK")
+        expect(!ChineseTypography.shouldApplyItalic(to: "Mixed 中文 text", requestedItalic: true), "disables faux-italic on mixed CJK-Latin")
+        expect(ChineseTypography.shouldApplyItalic(to: "Craft", requestedItalic: true), "keeps true italic on pure Latin")
+        expect(!ChineseTypography.shouldApplyItalic(to: "Craft", requestedItalic: false), "respects requestedItalic false")
+
+        expectEqual(ChineseTypography.lineSpacing(for: 16), 8, "16px font gets 8pt lineSpacing (~1.7x)")
+        expectEqual(ChineseTypography.tracking(for: 16), 0.25, "body tracking for CJK breathing room")
+        expectEqual(ChineseTypography.comfortableReadingWidth, 740, "golden reading measure")
+
+        let firstH2 = ChineseTypography.headingSpacing(level: 2, isFirstBlock: true)
+        expectEqual(firstH2.top, 0, "first heading has no extra top margin")
+        let innerH2 = ChineseTypography.headingSpacing(level: 2, isFirstBlock: false)
+        expect(innerH2.top > innerH2.bottom * 4, "heading follows Gestalt top-heavy spacing")
+
+        expect(ChineseTypography.isOrderedMarker("1."), "numeric ordered marker")
+        expect(ChineseTypography.isOrderedMarker("12."), "multi-digit ordered marker")
+        expect(!ChineseTypography.isOrderedMarker("•"), "bullet is not ordered")
+        expect(ChineseTypography.markerColumnWidth(for: "12.", fontSize: 16) > ChineseTypography.markerColumnWidth(for: "•", fontSize: 16), "numeric marker reserves wider column")
+
+        expectEqual(ChineseTypography.tableColumnWidth(preferredWidth: 500, isLongTextColumn: true), 420, "long table column capped at 420")
+        expectEqual(ChineseTypography.tableColumnWidth(preferredWidth: 500, isLongTextColumn: false), 280, "regular table column capped at 280")
+        expectEqual(ChineseTypography.tableColumnWidth(preferredWidth: 40, isLongTextColumn: false), 88, "minimum table column floor 88")
+
+        let fitted = ChineseTypography.fittedTableColumnWidths(
+            preferredWidths: [190, 170, 420],
+            containerWidth: 680,
+            allowHorizontalScroll: false
+        )
+        expect(fitted.reduce(0, +) <= 680, "3-col table must fit inside card width without clipping")
+        expect(fitted.allSatisfy { $0 >= 84 }, "compressed columns keep readable minimum floor")
+        expect(fitted[2] > fitted[0] && fitted[2] > fitted[1], "longest prose column stays widest")
+
+        let untouched = ChineseTypography.fittedTableColumnWidths(
+            preferredWidths: [120, 140, 200],
+            containerWidth: 680,
+            allowHorizontalScroll: false
+        )
+        expectEqual(untouched, [120, 140, 200], "fitting table keeps preferred widths")
+
+        let wideScroll = ChineseTypography.fittedTableColumnWidths(
+            preferredWidths: [200, 200, 200, 200, 200],
+            containerWidth: 680,
+            allowHorizontalScroll: true
+        )
+        expectEqual(wideScroll, [200, 200, 200, 200, 200], "5+ col scrollable table preserves widths")
+
+        expectEqual(ChineseTypography.blockSpacing, 12, "calm block spacing")
+        expectEqual(ChineseTypography.listItemSpacing, 8, "breathing list spacing")
+        expectEqual(ChineseTypography.inlineCodeFontSize(for: 16), 14, "inline code scales optically to 0.88em")
+
+        // Diagram inline fit rules: never crop, never upscale
+        let smallFit = ChineseTypography.fittedDiagramSize(
+            naturalSize: CGSize(width: 400, height: 220),
+            maxWidth: 680,
+            maxHeight: 620
+        )
+        expectEqual(smallFit.size, CGSize(width: 400, height: 220), "small diagram keeps natural size")
+        expectEqual(smallFit.scale, 1.0, "small diagram is never upscaled")
+        expect(!ChineseTypography.shouldOfferActualSizeToggle(fitScale: smallFit.scale), "no 1:1 toggle needed for unscaled diagram")
+
+        let wideFit = ChineseTypography.fittedDiagramSize(
+            naturalSize: CGSize(width: 1360, height: 340),
+            maxWidth: 680,
+            maxHeight: 620
+        )
+        expectEqual(wideFit.size, CGSize(width: 680, height: 170), "wide diagram fits card width cleanly")
+        expect(wideFit.scale == 0.5, "wide diagram scales proportionally")
+        expect(ChineseTypography.shouldOfferActualSizeToggle(fitScale: wideFit.scale), "offers 1:1 toggle when shrunk noticeably")
+
+        let tallFit = ChineseTypography.fittedDiagramSize(
+            naturalSize: CGSize(width: 760, height: 1240),
+            maxWidth: 680,
+            maxHeight: 620
+        )
+        expectEqual(tallFit.size, CGSize(width: 380, height: 620), "tall diagram fits maxHeight without clipping top/bottom")
+        expect(tallFit.scale == 0.5, "tall diagram preserves aspect ratio")
+        expect(ChineseTypography.shouldOfferActualSizeToggle(fitScale: tallFit.scale), "offers 1:1 toggle for tall shrunk diagram")
+
+        print("  [PASS] chinese_typography_rules")
     }
 }

@@ -106,7 +106,9 @@ struct AIAssistantView: View {
     @ViewBuilder
     private func aiDetailCard(pal: ThemePalette) -> some View {
         let session = ai.activeSession
-        let currentModelId = session?.modelId ?? ai.config.defaultModelId
+        let currentModelId = (session?.provider ?? ai.config.provider) == .grok
+            ? (session?.modelId ?? ai.config.grokModelId)
+            : ai.activeGeminiModelId(for: session)
         let currentThinking = session?.thinkingLevel ?? ai.config.thinkingLevel
 
         VStack(spacing: 0) {
@@ -139,31 +141,36 @@ struct AIAssistantView: View {
                     modelPickerPopover(currentModelId: currentModelId, pal: pal)
                 }
 
-                // Thinking Level Segmented Control (低 / 中 / 高)
-                HStack(spacing: 2) {
-                    Text("思考")
-                        .font(.system(size: max(11, state.fontSize - 2)))
-                        .foregroundColor(Color(hex: pal.textSec))
-                        .padding(.horizontal, 6)
-                    ForEach(ThinkingLevel.allCases) { lvl in
-                        let active = currentThinking == lvl
-                        Button(lvl.displayName) {
-                            ai.setThinkingLevel(lvl)
+                let activeProvider = session?.provider ?? ai.config.provider
+                let thinkingChoices = ai.supportedThinkingLevels(for: activeProvider, modelId: currentModelId)
+                if !thinkingChoices.isEmpty {
+                    let effectiveThinking = currentThinking.clamped(to: thinkingChoices)
+                    // Thinking Level Segmented Control (auto-adapted to model capabilities)
+                    HStack(spacing: 2) {
+                        Text("思考")
+                            .font(.system(size: max(11, state.fontSize - 2)))
+                            .foregroundColor(Color(hex: pal.textSec))
+                            .padding(.horizontal, 6)
+                        ForEach(thinkingChoices) { lvl in
+                            let active = effectiveThinking == lvl
+                            Button(lvl.displayName) {
+                                ai.setThinkingLevel(lvl)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: max(11, state.fontSize - 2), weight: active ? .semibold : .regular))
+                            .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
+                            .padding(.horizontal, 8)
+                            .frame(height: 20)
+                            .background(active ? Color(hex: pal.accentTint) : Color.clear)
+                            .cornerRadius(4)
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: max(11, state.fontSize - 2), weight: active ? .semibold : .regular))
-                        .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
-                        .padding(.horizontal, 8)
-                        .frame(height: 20)
-                        .background(active ? Color(hex: pal.accentTint) : Color.clear)
-                        .cornerRadius(4)
                     }
+                    .padding(.horizontal, 3)
+                    .frame(height: 26)
+                    .background(Color(hex: pal.bgElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                    .cornerRadius(6)
                 }
-                .padding(.horizontal, 3)
-                .frame(height: 26)
-                .background(Color(hex: pal.bgElevated))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
-                .cornerRadius(6)
 
                 Button {
                     ai.setWebSearchEnabled(!ai.config.webSearchEnabled)

@@ -96,7 +96,6 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
 
     func close() {
         removeOutsideClickMonitor()
-        appState?.ai.stopQuickChat()
         panel?.orderOut(nil)
     }
 
@@ -308,7 +307,7 @@ struct QuickChatPanelView: View {
                             let selected = provider == ai.config.provider
                             Button {
                                 guard let first = ai.chatModelChoices.first(where: { $0.provider == provider }) else { return }
-                                let current = provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId
+                                let current = provider == .grok ? ai.config.grokModelId : ai.activeGeminiModelId(for: nil)
                                 let modelId = ai.chatModelChoices.contains(where: { $0.provider == provider && $0.modelId == current }) ? current : first.modelId
                                 ai.selectChatModel(provider: provider, modelId: modelId)
                             } label: {
@@ -327,7 +326,7 @@ struct QuickChatPanelView: View {
                     Picker("", selection: Binding(
                         get: {
                             let provider = ai.config.provider
-                            let modelId = provider == .grok ? ai.config.grokModelId : ai.config.defaultModelId
+                            let modelId = provider == .grok ? ai.config.grokModelId : ai.activeGeminiModelId(for: nil)
                             return "\(provider.rawValue)|\(modelId)"
                         },
                         set: { raw in
@@ -393,8 +392,8 @@ struct QuickChatPanelView: View {
                                 Text("支持连续追问、⌘V 粘贴截图或文件，拖拽边缘可调整窗口大小")
                                     .font(.system(size: max(12, state.fontSize - 1.5)))
                                     .foregroundColor(Color(hex: pal.textSec))
-                                if ai.apiKey.isEmpty {
-                                    Text("尚未配置 API Key，请前往主界面「设置 → AI 与模型」填写。")
+                                if !ai.geminiReady && !ai.grokReady {
+                                    Text("未检测到可用的 ACP CLI 或 API Key，请前往「设置 → AI 与模型」配置。")
                                         .font(.system(size: max(11.5, state.fontSize - 2)))
                                         .foregroundColor(Color(hex: pal.danger))
                                 }
@@ -663,16 +662,24 @@ struct QuickChatPanelView: View {
 
             // Footer
             HStack(spacing: 10) {
-                Picker("思考", selection: Binding(
-                    get: { ai.config.provider == .grok ? ai.config.grokThinkingLevel : ai.config.thinkingLevel },
-                    set: { ai.setDefaultThinkingLevel($0) }
-                )) {
-                    ForEach(ThinkingLevel.allCases) { lvl in
-                        Text("思考: \(lvl.displayName)").tag(lvl)
+                let qcProvider = ai.config.provider
+                let qcModelId = qcProvider == .grok ? ai.config.grokModelId : ai.activeGeminiModelId(for: nil)
+                let qcThinkingChoices = ai.supportedThinkingLevels(for: qcProvider, modelId: qcModelId)
+                if !qcThinkingChoices.isEmpty {
+                    Picker("思考", selection: Binding(
+                        get: {
+                            let cur = qcProvider == .grok ? ai.config.grokThinkingLevel : ai.config.thinkingLevel
+                            return cur.clamped(to: qcThinkingChoices)
+                        },
+                        set: { ai.setDefaultThinkingLevel($0) }
+                    )) {
+                        ForEach(qcThinkingChoices) { lvl in
+                            Text("思考: \(lvl.displayName)").tag(lvl)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(width: 108)
                 }
-                .labelsHidden()
-                .frame(width: 96)
 
                 Button {
                     ai.setWebSearchEnabled(!ai.config.webSearchEnabled)

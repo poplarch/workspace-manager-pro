@@ -20,6 +20,14 @@ private final class SettingsDraft: ObservableObject {
     @Published var aiApiKey: String
     @Published var aiGrokAPIKey: String
     @Published var aiProvider: AIProvider
+    @Published var aiGeminiConnectionMode: GeminiConnectionMode
+    @Published var aiACPName: String
+    @Published var aiACPExecutablePath: String
+    @Published var aiACPArgumentsText: String
+    @Published var aiACPEnvironmentText: String
+    @Published var aiACPSandboxEnabled: Bool
+    @Published var aiACPTestStatus: String = ""
+    @Published var aiACPTesting: Bool = false
     @Published var aiGrokModelId: String
     @Published var aiGrokThinkingLevel: ThinkingLevel
     @Published var aiBaseURL: String
@@ -52,6 +60,12 @@ private final class SettingsDraft: ObservableObject {
         self.aiApiKey = apiKey
         self.aiGrokAPIKey = grokAPIKey
         self.aiProvider = aiConfig.provider
+        self.aiGeminiConnectionMode = aiConfig.geminiConnectionMode
+        self.aiACPName = aiConfig.acpConfig.name
+        self.aiACPExecutablePath = aiConfig.acpConfig.executablePath
+        self.aiACPArgumentsText = aiConfig.acpConfig.argumentsText
+        self.aiACPEnvironmentText = aiConfig.acpConfig.environmentText
+        self.aiACPSandboxEnabled = aiConfig.acpConfig.sandboxEnabled
         self.aiGrokModelId = aiConfig.grokModelId
         self.aiGrokThinkingLevel = aiConfig.grokThinkingLevel
         self.aiBaseURL = aiConfig.baseURL
@@ -150,6 +164,12 @@ struct SettingsDialogView: View {
         }
         .frame(width: 820, height: 560)
         .background(Color(hex: pal.bgWin))
+        .onAppear {
+            if let page = state.settingsInitialPage {
+                draft.selectedPage = page
+                state.settingsInitialPage = nil
+            }
+        }
         .preferredColorScheme(pal.isDark ? .dark : .light)
     }
 
@@ -545,7 +565,174 @@ struct SettingsDialogView: View {
                     }
                 }
             } else {
-                settingRow(title: "Gemini API Key", desc: "安全存储在系统登录钥匙串", pal: pal) {
+                settingRow(title: "连接方式", desc: "ACP 复用本机订阅额度，不接触 Token", pal: pal) {
+                    Picker("连接方式", selection: $draft.aiGeminiConnectionMode) {
+                        ForEach(GeminiConnectionMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 210)
+                }
+
+                if draft.aiGeminiConnectionMode == .acp {
+                    rowDivider(pal: pal)
+
+                    let resolvedACP = ACPConfigParser.resolveExecutablePath(configured: draft.aiACPExecutablePath)
+                    settingRow(title: "ACP 名称", desc: "自定义代理显示名称", pal: pal) {
+                        TextField("Antigravity CLI (agy)", text: $draft.aiACPName)
+                            .textFieldStyle(.plain)
+                            .clearInputOnEscape($draft.aiACPName)
+                            .font(.system(size: 12))
+                            .padding(.horizontal, 10)
+                            .frame(width: 304, height: 26)
+                            .background(Color(hex: pal.bgElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                            .cornerRadius(6)
+                    }
+
+                    rowDivider(pal: pal)
+
+                    settingRow(
+                        title: "可执行文件",
+                        desc: resolvedACP.map { "已检测到：\($0)" } ?? "未检测到，请安装 agy 或手动指定",
+                        pal: pal
+                    ) {
+                        HStack(spacing: 6) {
+                            TextField("留空自动探测 agy", text: $draft.aiACPExecutablePath)
+                                .textFieldStyle(.plain)
+                                .clearInputOnEscape($draft.aiACPExecutablePath)
+                                .font(.system(size: 12))
+                                .padding(.horizontal, 10)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 26)
+                                .background(Color(hex: pal.bgElevated))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                .cornerRadius(6)
+                            Button("选择…") {
+                                let panel = NSOpenPanel()
+                                panel.title = "选择 ACP 可执行文件"
+                                panel.canChooseFiles = true
+                                panel.canChooseDirectories = false
+                                panel.allowsMultipleSelection = false
+                                panel.showsHiddenFiles = true
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    draft.aiACPExecutablePath = url.path
+                                    draft.aiACPTestStatus = ""
+                                }
+                            }
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                        }
+                        .frame(width: 304)
+                    }
+
+                    rowDivider(pal: pal)
+
+                    settingRow(title: "连接与登录", desc: "执行 ACP initialize 握手验证", pal: pal) {
+                        VStack(alignment: .trailing, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Button("终端登录") {
+                                    ai.openACPTerminalLogin(configuredPath: draft.aiACPExecutablePath)
+                                }
+                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                                .disabled(resolvedACP == nil)
+
+                                Button(draft.aiACPTesting ? "检测中…" : "测试连接") {
+                                    let cfg = ACPAgentConfig(
+                                        name: draft.aiACPName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        executablePath: draft.aiACPExecutablePath,
+                                        argumentsText: draft.aiACPArgumentsText,
+                                        environmentText: draft.aiACPEnvironmentText,
+                                        sandboxEnabled: draft.aiACPSandboxEnabled,
+                                        idleTimeoutSeconds: ai.config.acpConfig.idleTimeoutSeconds
+                                    )
+                                    let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    draft.aiACPTesting = true
+                                    draft.aiACPTestStatus = ""
+                                    Task {
+                                        do {
+                                            let res = try await GeminiACPClient.shared.testConnection(config: cfg, proxyURL: proxy)
+                                            await MainActor.run {
+                                                draft.aiACPTesting = false
+                                                if let sInfo = res.sessionInfo {
+                                                    ai.applyFetchedACPModels(sInfo)
+                                                    let tierSuffix = sInfo.tierName.map { " · \($0)" } ?? ""
+                                                    let countSuffix = sInfo.configModels.isEmpty ? "" : " · 已同步 \(sInfo.configModels.count) 个模型"
+                                                    draft.aiACPTestStatus = "连接成功 · \(res.serverName) \(res.serverVersion)\(tierSuffix)\(countSuffix)"
+                                                } else {
+                                                    draft.aiACPTestStatus = "连接成功 · \(res.serverName) \(res.serverVersion)"
+                                                }
+                                            }
+                                        } catch {
+                                            await MainActor.run {
+                                                draft.aiACPTesting = false
+                                                draft.aiACPTestStatus = "连接失败：\(error.localizedDescription)"
+                                            }
+                                        }
+                                    }
+                                }
+                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                                .disabled(draft.aiACPTesting)
+                            }
+                            if !draft.aiACPTestStatus.isEmpty {
+                                Text(draft.aiACPTestStatus)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color(hex: draft.aiACPTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 304, alignment: .trailing)
+                            }
+                        }
+                    }
+
+                    rowDivider(pal: pal)
+
+                    toggleRow(
+                        title: "沙箱模式",
+                        desc: "默认附加 --sandbox 限制终端操作",
+                        isOn: $draft.aiACPSandboxEnabled,
+                        pal: pal
+                    )
+
+                    rowDivider(pal: pal)
+
+                    DisclosureGroup("高级参数与环境变量") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("启动参数（每行一个）")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(hex: pal.textSec))
+                            TextEditor(text: $draft.aiACPArgumentsText)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .frame(height: 64)
+                                .padding(4)
+                                .background(Color(hex: pal.bgElevated))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                .cornerRadius(6)
+
+                            Text("环境变量（每行 KEY=VALUE，# 开头为注释）")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(hex: pal.textSec))
+                            TextEditor(text: $draft.aiACPEnvironmentText)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .frame(height: 56)
+                                .padding(4)
+                                .background(Color(hex: pal.bgElevated))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                                .cornerRadius(6)
+                        }
+                        .padding(.top, 6)
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Color(hex: pal.text))
+                }
+
+                rowDivider(pal: pal)
+
+                settingRow(
+                    title: draft.aiGeminiConnectionMode == .acp ? "Gemini API Key（备用）" : "Gemini API Key",
+                    desc: draft.aiGeminiConnectionMode == .acp ? "额度上限时仅经弹窗确认后重试" : "安全存储在系统登录钥匙串",
+                    pal: pal
+                ) {
                     VStack(alignment: .trailing, spacing: 5) {
                         HStack(spacing: 6) {
                             SecureField("AIza...", text: $draft.aiApiKey)
@@ -624,7 +811,12 @@ struct SettingsDialogView: View {
                     desc: "官方地址或兼容网关",
                     pal: pal
                 ) {
-                    TextField("https://generativelanguage.googleapis.com", text: $draft.aiBaseURL)
+                    TextField(
+                        "",
+                        text: $draft.aiBaseURL,
+                        prompt: Text(verbatim: "https://generativelanguage.googleapis.com")
+                            .foregroundColor(Color(hex: pal.textMuted))
+                    )
                         .textFieldStyle(.plain)
                         .clearInputOnEscape($draft.aiBaseURL)
                         .font(.system(size: 12))
@@ -657,7 +849,12 @@ struct SettingsDialogView: View {
                 tip: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，也可直接填 127.0.0.1:7890。",
                 pal: pal
             ) {
-                TextField("http://127.0.0.1:7890", text: $draft.aiProxyURL)
+                TextField(
+                    "",
+                    text: $draft.aiProxyURL,
+                    prompt: Text(verbatim: "http://127.0.0.1:7890")
+                        .foregroundColor(Color(hex: pal.textMuted))
+                )
                     .textFieldStyle(.plain)
                     .clearInputOnEscape($draft.aiProxyURL)
                     .font(.system(size: 12.5))
@@ -832,7 +1029,16 @@ struct SettingsDialogView: View {
             provider: draft.aiProvider,
             grokModelId: draft.aiGrokModelId,
             grokThinkingLevel: draft.aiGrokThinkingLevel,
-            grokAPIKey: draft.aiGrokAPIKey
+            grokAPIKey: draft.aiGrokAPIKey,
+            geminiConnectionMode: draft.aiGeminiConnectionMode,
+            acpConfig: ACPAgentConfig(
+                name: draft.aiACPName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Antigravity CLI (agy)" : draft.aiACPName.trimmingCharacters(in: .whitespacesAndNewlines),
+                executablePath: draft.aiACPExecutablePath.trimmingCharacters(in: .whitespacesAndNewlines),
+                argumentsText: draft.aiACPArgumentsText,
+                environmentText: draft.aiACPEnvironmentText,
+                sandboxEnabled: draft.aiACPSandboxEnabled,
+                idleTimeoutSeconds: ai.config.acpConfig.idleTimeoutSeconds
+            )
         )
         state.registerQuickChatHotkey()
         state.statusBarController?.rebuildMenu()

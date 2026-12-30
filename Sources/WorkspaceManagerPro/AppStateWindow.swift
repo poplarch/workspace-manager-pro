@@ -58,6 +58,8 @@ extension AppState {
         themeTimer?.invalidate()
         themeTimer = nil
         quickChatController?.close()
+        ai.stopQuickChat()
+        ai.shutdownACPBlocking()
         hotkeyManager.unregister()
         quickChatHotkeyManager.unregister()
     }

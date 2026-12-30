@@ -14,6 +14,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
     private var deletedSessionUndoStack: [UUID] = []
     @Published var activeSessionId: UUID?
     @Published var availableModels: [AIModelOption] = []
+    @Published var acpModels: [ACPModelOption] = []
     @Published var grokModelIDs: [String] = []
     @Published var grokSignedIn: Bool = false
     @Published var grokAccountLabel: String = ""
@@ -43,6 +44,24 @@ final class AIController: ObservableObject, @unchecked Sendable {
     @Published var quickError: String? = nil
     @Published var quickFollowUpSuggestions: [String] = []
     @Published var isGeneratingQuickFollowUps: Bool = false
+
+    struct ACPNoticePrompt: Identifiable {
+        enum Kind {
+            case quotaExceeded
+            case executableNotFound
+            case authRequired
+        }
+        let id = UUID()
+        let kind: Kind
+        let title: String
+        let message: String
+        let canRetryWithAPIKey: Bool
+        let retryWithAPIKey: (() -> Void)?
+    }
+
+    @Published var activeACPNotice: ACPNoticePrompt? = nil
+    var onOpenAISettingsRequested: (() -> Void)? = nil
+    private var quickACPSessionId: String? = nil
 
     private var grokOAuthSession: GrokOAuthSession?
     private var appSecrets = AppSecrets()
@@ -82,6 +101,10 @@ final class AIController: ObservableObject, @unchecked Sendable {
         live.task?.cancel()
         sessionStreams[sessionId] = nil
         refreshStreamingFlag()
+        if config.geminiConnectionMode == .acp {
+            let key = "main:\(sessionId.uuidString)"
+            Task { await GeminiACPClient.shared.cancel(sessionKey: key) }
+        }
     }
     private var quickTask: Task<Void, Never>?
     private var followUpTask: Task<Void, Never>?
@@ -139,6 +162,12 @@ final class AIController: ObservableObject, @unchecked Sendable {
             store.saveSession(initial)
         }
         rebuildModelList()
+        if self.config.geminiConnectionMode == .acp && self.geminiACPReady {
+            Task { [weak self] in
+                guard let self = self else { return }
+                _ = try? await self.refreshACPModels()
+            }
+        }
         if !self.apiKey.isEmpty && self.config.cachedRemoteModels.isEmpty {
             Task { [weak self] in
                 guard let self = self else { return }
@@ -196,10 +225,56 @@ final class AIController: ObservableObject, @unchecked Sendable {
             return a.displayName.localizedStandardCompare(b.displayName) == .orderedDescending
         }
         availableModels = list
+        acpModels = config.cachedACPModels
         if !availableModels.contains(where: { $0.id == config.defaultModelId }),
            let first = availableModels.first {
             config.defaultModelId = first.id
         }
+        if !acpModels.isEmpty && !acpModels.contains(where: { $0.id == config.acpModelId }),
+           let first = acpModels.first {
+            config.acpModelId = first.id
+        }
+    }
+
+    func applyFetchedACPModels(_ info: ACPSessionInfo) {
+        if !info.configModels.isEmpty {
+            config.cachedACPModels = info.configModels
+        }
+        if let tier = info.tierName, !tier.isEmpty {
+            config.acpTierName = tier
+        }
+        if let cur = info.currentConfigModelId, !cur.isEmpty,
+           config.acpModelId.isEmpty || !config.cachedACPModels.contains(where: { $0.id == config.acpModelId }) {
+            config.acpModelId = cur
+        }
+        store.saveConfig(config)
+        rebuildModelList()
+    }
+
+    func refreshACPModels() async throws -> ACPSessionInfo {
+        let info = try await GeminiACPClient.shared.fetchModels(
+            config: config.acpConfig,
+            proxyURL: config.proxyURL,
+            cwd: NSHomeDirectory()
+        )
+        await MainActor.run {
+            self.applyFetchedACPModels(info)
+        }
+        return info
+    }
+
+    func activeGeminiModelId(for session: AIChatSession?) -> String {
+        if config.geminiConnectionMode == .acp {
+            if let sidModel = session?.modelId,
+               !sidModel.isEmpty,
+               (acpModels.isEmpty || acpModels.contains(where: { $0.id == sidModel })) {
+                return sidModel
+            }
+            if !config.acpModelId.isEmpty { return config.acpModelId }
+            return acpModels.first?.id ?? config.defaultModelId
+        }
+        if let sidModel = session?.modelId, !sidModel.isEmpty { return sidModel }
+        return config.defaultModelId
     }
 
     func refreshGrokModelChoices() {
@@ -256,7 +331,9 @@ final class AIController: ObservableObject, @unchecked Sendable {
         provider: AIProvider,
         grokModelId: String,
         grokThinkingLevel: ThinkingLevel,
-        grokAPIKey: String
+        grokAPIKey: String,
+        geminiConnectionMode: GeminiConnectionMode = .acp,
+        acpConfig: ACPAgentConfig = .defaultAGY
     ) {
         let trimmedKey = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -278,6 +355,8 @@ final class AIController: ObservableObject, @unchecked Sendable {
             _ = SecretStore.saveAppSecrets(appSecrets, keychain: secretBundle)
         }
         config.provider = provider
+        config.geminiConnectionMode = geminiConnectionMode
+        config.acpConfig = acpConfig
         let trimmedGrokModel = grokModelId.trimmingCharacters(in: .whitespacesAndNewlines)
         config.grokModelId = trimmedGrokModel.isEmpty ? GrokTransport.defaultModelId : trimmedGrokModel
         config.grokThinkingLevel = grokThinkingLevel
@@ -318,18 +397,37 @@ final class AIController: ObservableObject, @unchecked Sendable {
         selectChatModel(provider: config.provider, modelId: modelId)
     }
 
+    func supportedThinkingLevels(for provider: AIProvider, modelId: String) -> [ThinkingLevel] {
+        if provider == .gemini && config.geminiConnectionMode == .acp {
+            if let model = acpModels.first(where: { $0.id == modelId }) {
+                return model.supportedThinkingLevels
+            }
+            if let cur = acpModels.first(where: { $0.id == config.acpModelId }) {
+                return cur.supportedThinkingLevels
+            }
+        }
+        return ThinkingLevel.standardCases
+    }
+
     func selectChatModel(provider: AIProvider, modelId: String) {
         config.provider = provider
+        let allowed = supportedThinkingLevels(for: provider, modelId: modelId)
         if provider == .grok {
             config.grokModelId = modelId
+            config.grokThinkingLevel = config.grokThinkingLevel.clamped(to: allowed)
+        } else if config.geminiConnectionMode == .acp {
+            config.acpModelId = modelId
+            config.thinkingLevel = config.thinkingLevel.clamped(to: allowed)
         } else {
             config.defaultModelId = modelId
+            config.thinkingLevel = config.thinkingLevel.clamped(to: allowed)
         }
         store.saveConfig(config)
         if let idx = activeSessionIndex {
             sessions[idx].provider = provider
             sessions[idx].modelId = modelId
-            sessions[idx].thinkingLevel = provider == .grok ? config.grokThinkingLevel : config.thinkingLevel
+            let baseThinking = provider == .grok ? config.grokThinkingLevel : config.thinkingLevel
+            sessions[idx].thinkingLevel = baseThinking.clamped(to: allowed)
             store.saveSession(sessions[idx])
         }
     }
@@ -458,8 +556,16 @@ final class AIController: ObservableObject, @unchecked Sendable {
         return remote.count
     }
 
-    var geminiReady: Bool {
+    var geminiAPIKeyReady: Bool {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var geminiACPReady: Bool {
+        ACPConfigParser.resolveExecutablePath(configured: config.acpConfig.executablePath) != nil
+    }
+
+    var geminiReady: Bool {
+        (config.geminiConnectionMode == .acp && geminiACPReady) || geminiAPIKeyReady
     }
 
     var grokReady: Bool {
@@ -469,9 +575,28 @@ final class AIController: ObservableObject, @unchecked Sendable {
     var chatModelChoices: [ChatModelChoice] {
         var choices: [ChatModelChoice] = []
         if geminiReady {
-            choices.append(contentsOf: availableModels.map {
-                ChatModelChoice(provider: .gemini, modelId: $0.id, displayName: $0.displayName, usageCount: $0.usageCount, isPinned: $0.isPinned)
-            })
+            if config.geminiConnectionMode == .acp && geminiACPReady && !acpModels.isEmpty {
+                let pinnedSet = Set(config.pinnedModels)
+                var list = acpModels.map {
+                    ChatModelChoice(
+                        provider: .gemini,
+                        modelId: $0.id,
+                        displayName: $0.name,
+                        usageCount: config.modelUsageCounts[$0.id] ?? 0,
+                        isPinned: pinnedSet.contains($0.id)
+                    )
+                }
+                list.sort { a, b in
+                    if a.isPinned != b.isPinned { return a.isPinned }
+                    if a.usageCount != b.usageCount { return a.usageCount > b.usageCount }
+                    return false
+                }
+                choices.append(contentsOf: list)
+            } else {
+                choices.append(contentsOf: availableModels.map {
+                    ChatModelChoice(provider: .gemini, modelId: $0.id, displayName: $0.displayName, usageCount: $0.usageCount, isPinned: $0.isPinned)
+                })
+            }
         }
         if grokReady {
             choices.append(contentsOf: grokModelIDs.map {
@@ -488,7 +613,9 @@ final class AIController: ObservableObject, @unchecked Sendable {
     }
 
     func refreshSignedInModelLists() async {
-        if geminiReady {
+        if config.geminiConnectionMode == .acp && geminiACPReady {
+            _ = try? await refreshACPModels()
+        } else if geminiAPIKeyReady {
             _ = try? await refreshRemoteModels()
         }
         if grokReady {
@@ -813,6 +940,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         sessions[idx].messages.removeAll()
         sessions[idx].handoffSummary = ""
         sessions[idx].handoffMessageCount = 0
+        sessions[idx].acpSessionId = nil
         handoffNotice = ""
         handoffNoticeToken = nil
         sessions[idx].updatedAt = Date().timeIntervalSince1970
@@ -843,7 +971,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         }
     }
 
-    func sendCurrentMessage(overrideText: String? = nil) {
+    func sendCurrentMessage(overrideText: String? = nil, forceAPIKey: Bool = false) {
         guard handoffStatus.isEmpty, let idx = activeSessionIndex, !sessionIsStreaming(sessions[idx].id) else { return }
         let raw = (overrideText ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = sessions[idx].pendingAttachments
@@ -853,9 +981,10 @@ final class AIController: ObservableObject, @unchecked Sendable {
         errorMessage = nil
         clearMainFollowUps(persistToActiveSession: true)
 
-        let modelId = sessions[idx].modelId.isEmpty ? config.defaultModelId : sessions[idx].modelId
         let chatProvider = sessions[idx].provider
+        let modelId = chatProvider == .gemini ? activeGeminiModelId(for: sessions[idx]) : (sessions[idx].modelId.isEmpty ? config.grokModelId : sessions[idx].modelId)
         let thinking = sessions[idx].thinkingLevel
+        let useACP = (chatProvider == .gemini && config.geminiConnectionMode == .acp && !forceAPIKey)
         recordModelUsage(modelId)
 
         let userMsg = AIMessage(role: .user, content: promptText, attachments: attachments)
@@ -882,6 +1011,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         store.saveSession(session)
 
         let sessionId = sessions[idx].id
+        let existingACPSessionId = sessions[idx].acpSessionId
         let historyToSend = ConversationHandoff.outboundMessages(
             messages: Array(sessions[idx].messages.dropLast()),
             summary: sessions[idx].handoffSummary,
@@ -898,7 +1028,23 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     provider: chatProvider,
                     modelId: modelId,
                     thinking: thinking,
-                    history: historyToSend
+                    history: historyToSend,
+                    sessionKey: "main:\(sessionId.uuidString)",
+                    existingACPSessionId: existingACPSessionId,
+                    forceAPIKey: forceAPIKey,
+                    onACPSessionCreated: { info in
+                        self.applyFetchedACPModels(info)
+                        if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) {
+                            self.sessions[sIdx].acpSessionId = info.sessionId
+                            self.store.saveSession(self.sessions[sIdx])
+                        }
+                    },
+                    onACPSessionInvalidated: {
+                        if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) {
+                            self.sessions[sIdx].acpSessionId = nil
+                            self.store.saveSession(self.sessions[sIdx])
+                        }
+                    }
                 ) { thoughtDelta, textDelta, totalTokens, sourcesChunk in
                     DispatchQueue.main.async {
                         guard let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
@@ -928,7 +1074,8 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     let replyText = self.sessions[sIdx].messages[mIdx].content
                     guard self.sessionStreams[sessionId]?.generation == generation else { return }
                     self.endStream(sessionId: sessionId, generation: generation)
-                    if chatProvider == .gemini || chatProvider == .grok,
+                    // Avoid extra silent quota consumption for follow-ups in ACP mode.
+                    if !useACP && (chatProvider == .gemini || chatProvider == .grok),
                        self.config.autoFollowUpEnabled && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.triggerMainFollowUps(sessionId: sessionId, provider: chatProvider, modelId: modelId, userPrompt: promptText, assistantReply: replyText)
                     }
@@ -952,11 +1099,36 @@ final class AIController: ObservableObject, @unchecked Sendable {
                         }
                     }
                     self.endStream(sessionId: sessionId, generation: generation)
+                    if let acpErr = error as? GeminiACPClientError {
+                        self.presentACPNotice(for: acpErr) {
+                            self.retryMainMessageWithAPIKey(sessionId: sessionId, userMsgId: userMsg.id)
+                        }
+                    }
                 }
             }
         }
         sessionStreams[sessionId] = SessionStream(generation: generation, task: task)
         refreshStreamingFlag()
+    }
+
+    private func retryMainMessageWithAPIKey(sessionId: UUID, userMsgId: UUID) {
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionId }),
+              !sessionIsStreaming(sessionId),
+              !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if activeSessionId != sessionId {
+            activeSessionId = sessionId
+        }
+        guard let uIdx = sessions[idx].messages.firstIndex(where: { $0.id == userMsgId }) else { return }
+        let userMsg = sessions[idx].messages[uIdx]
+        while sessions[idx].messages.count > uIdx {
+            sessions[idx].messages.removeLast()
+        }
+        let savedAttachments = sessions[idx].pendingAttachments
+        sessions[idx].pendingAttachments = userMsg.attachments
+        sendCurrentMessage(overrideText: userMsg.content, forceAPIKey: true)
+        if !savedAttachments.isEmpty {
+            sessions[idx].pendingAttachments.append(contentsOf: savedAttachments)
+        }
     }
 
     func stopStreaming() {
@@ -980,7 +1152,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         quickAttachments.removeAll { $0.id == attId }
     }
 
-    func sendQuickChat() {
+    func sendQuickChat(forceAPIKey: Bool = false) {
         let raw = quickPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = quickAttachments
         guard (!raw.isEmpty || !attachments.isEmpty), !quickStreaming else { return }
@@ -991,9 +1163,10 @@ final class AIController: ObservableObject, @unchecked Sendable {
         clearQuickFollowUps()
         quickStreaming = true
 
-        let modelId = config.provider == .grok ? config.grokModelId : config.defaultModelId
         let chatProvider = config.provider
-        let thinking = config.provider == .grok ? config.grokThinkingLevel : config.thinkingLevel
+        let modelId = chatProvider == .grok ? config.grokModelId : activeGeminiModelId(for: nil)
+        let thinking = chatProvider == .grok ? config.grokThinkingLevel : config.thinkingLevel
+        let useACP = (chatProvider == .gemini && config.geminiConnectionMode == .acp && !forceAPIKey)
         recordModelUsage(modelId)
 
         let userMsg = AIMessage(role: .user, content: q, attachments: attachments)
@@ -1001,18 +1174,30 @@ final class AIController: ObservableObject, @unchecked Sendable {
         quickMessages.append(userMsg)
         quickMessages.append(assistantPlaceholder)
         let historyToSend = Array(quickMessages.dropLast())
+        let existingQuickACP = quickACPSessionId
         quickGeneration += 1
         let generation = quickGeneration
         let assistantId = assistantPlaceholder.id
 
         quickTask = Task { [weak self] in
             guard let self = self else { return }
+            let caughtACPError: GeminiACPClientError?
             do {
                 try await self.openProviderStream(
                     provider: chatProvider,
                     modelId: modelId,
                     thinking: thinking,
-                    history: historyToSend
+                    history: historyToSend,
+                    sessionKey: "quick",
+                    existingACPSessionId: existingQuickACP,
+                    forceAPIKey: forceAPIKey,
+                    onACPSessionCreated: { info in
+                        self.applyFetchedACPModels(info)
+                        self.quickACPSessionId = info.sessionId
+                    },
+                    onACPSessionInvalidated: {
+                        self.quickACPSessionId = nil
+                    }
                 ) { thoughtDelta, textDelta, totalTokens, sourcesChunk in
                     DispatchQueue.main.async {
                         guard StreamTranscript.applyDelta(
@@ -1031,21 +1216,30 @@ final class AIController: ObservableObject, @unchecked Sendable {
                         }
                     }
                 }
+                caughtACPError = nil
             } catch is CancellationError {
                 await MainActor.run {
                     _ = StreamTranscript.settle(messages: &self.quickMessages, assistantId: assistantId)
                 }
+                caughtACPError = nil
             } catch {
+                let errCopy = error
                 await MainActor.run {
-                    self.quickError = error.localizedDescription
+                    self.quickError = errCopy.localizedDescription
                     _ = StreamTranscript.settle(messages: &self.quickMessages, assistantId: assistantId)
                 }
+                caughtACPError = errCopy as? GeminiACPClientError
             }
             await MainActor.run {
                 guard StreamTranscript.shouldClearStreamHandle(generation: generation, currentGeneration: self.quickGeneration) else { return }
                 self.quickStreaming = false
                 self.quickTask = nil
-                if (chatProvider == .gemini || chatProvider == .grok) && self.quickError == nil,
+                if let acpErr = caughtACPError {
+                    self.presentACPNotice(for: acpErr) {
+                        self.retryQuickChatWithAPIKey(userMsgId: userMsg.id)
+                    }
+                }
+                if !useACP && (chatProvider == .gemini || chatProvider == .grok) && self.quickError == nil,
                    self.config.autoFollowUpEnabled,
                    let last = self.quickMessages.last,
                    last.role == .assistant,
@@ -1056,10 +1250,26 @@ final class AIController: ObservableObject, @unchecked Sendable {
         }
     }
 
+    private func retryQuickChatWithAPIKey(userMsgId: UUID) {
+        guard !quickStreaming,
+              !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let uIdx = quickMessages.firstIndex(where: { $0.id == userMsgId }) else { return }
+        let userMsg = quickMessages[uIdx]
+        while quickMessages.count > uIdx {
+            quickMessages.removeLast()
+        }
+        quickPrompt = userMsg.content
+        quickAttachments = userMsg.attachments
+        sendQuickChat(forceAPIKey: true)
+    }
+
     func stopQuickChat() {
         quickGeneration += 1
         quickTask?.cancel()
         quickStreaming = false
+        if config.geminiConnectionMode == .acp {
+            Task { await GeminiACPClient.shared.cancel(sessionKey: "quick") }
+        }
     }
 
     func clearQuickChat() {
@@ -1067,6 +1277,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         quickMessages.removeAll()
         quickAttachments.removeAll()
         quickError = nil
+        quickACPSessionId = nil
         clearQuickFollowUps()
     }
 
@@ -1203,22 +1414,60 @@ final class AIController: ObservableObject, @unchecked Sendable {
         modelId: String,
         thinking: ThinkingLevel,
         history: [AIMessage],
+        sessionKey: String = "default",
+        existingACPSessionId: String? = nil,
+        forceAPIKey: Bool = false,
+        onACPSessionCreated: @escaping @MainActor (ACPSessionInfo) -> Void = { _ in },
+        onACPSessionInvalidated: @escaping @MainActor () -> Void = {},
         onDelta: @escaping @MainActor (_ thinkingDelta: String, _ textDelta: String, _ totalTokens: Int?, _ sources: [AIGroundingSource]) -> Void
     ) async throws {
         switch provider {
         case .gemini:
-            try await GeminiClient.streamGenerateContent(
-                apiKey: apiKey,
-                baseURL: config.baseURL,
-                proxyURL: config.proxyURL,
-                timeoutSeconds: config.timeoutSeconds,
-                modelId: modelId,
-                thinkingLevel: thinking,
-                webSearchEnabled: config.webSearchEnabled,
-                systemPrompt: config.systemPrompt,
-                historyMessages: history,
-                onDelta: onDelta
-            )
+            if config.geminiConnectionMode == .acp && !forceAPIKey {
+                let cwd = NSHomeDirectory()
+                let sendOnce: (String?, String, [String]) async throws -> Void = { sid, text, attPaths in
+                    try await GeminiACPClient.shared.streamPrompt(
+                        config: self.config.acpConfig,
+                        proxyURL: self.config.proxyURL,
+                        sessionKey: sessionKey,
+                        existingACPSessionId: sid,
+                        cwd: cwd,
+                        modelId: self.acpModels.contains(where: { $0.id == modelId }) ? modelId : nil,
+                        thinkingLevel: thinking,
+                        text: text,
+                        attachmentPaths: attPaths,
+                        onSessionCreated: onACPSessionCreated
+                    ) { thought, textChunk in
+                        onDelta(thought, textChunk, nil, [])
+                    }
+                }
+                let latestAttachments = history.last?.attachments.map(\.path).filter { !$0.isEmpty } ?? []
+                if let existingSid = existingACPSessionId, !existingSid.isEmpty {
+                    do {
+                        try await sendOnce(existingSid, history.last?.content ?? "", latestAttachments)
+                    } catch GeminiACPClientError.sessionNotFound {
+                        await onACPSessionInvalidated()
+                        let boot = ACPContextFormatter.bootstrapPrompt(from: history)
+                        try await sendOnce(nil, boot.text, boot.attachmentPaths)
+                    }
+                } else {
+                    let boot = ACPContextFormatter.bootstrapPrompt(from: history)
+                    try await sendOnce(nil, boot.text, boot.attachmentPaths)
+                }
+            } else {
+                try await GeminiClient.streamGenerateContent(
+                    apiKey: apiKey,
+                    baseURL: config.baseURL,
+                    proxyURL: config.proxyURL,
+                    timeoutSeconds: config.timeoutSeconds,
+                    modelId: modelId,
+                    thinkingLevel: thinking,
+                    webSearchEnabled: config.webSearchEnabled,
+                    systemPrompt: config.systemPrompt,
+                    historyMessages: history,
+                    onDelta: onDelta
+                )
+            }
         case .grok:
             let route = try await grokRoute()
             try await GrokClient.streamChat(
@@ -1233,6 +1482,88 @@ final class AIController: ObservableObject, @unchecked Sendable {
                 onDelta: onDelta
             )
         }
+    }
+
+    @MainActor
+    private func presentACPNotice(for error: GeminiACPClientError, onRetryAPIKey: @escaping () -> Void) {
+        let hasKey = !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let errorKind: ACPErrorClassifier.Kind
+        let notice: ACPNoticePrompt?
+        switch error {
+        case .quotaExceeded(let detail):
+            errorKind = .quotaExceeded
+            let msg = hasKey
+                ? "\(detail)\n\n当前已配置备用 Gemini API Key，是否仅针对这一次提问改用 API Key 重试？（不会更改默认模式，会产生 API 费用）"
+                : "\(detail)\n\n当前未配置备用 Gemini API Key，可稍后等待额度重置，或前往设置配置 API Key。"
+            notice = ACPNoticePrompt(
+                kind: .quotaExceeded,
+                title: "ACP 订阅额度已达上限",
+                message: msg,
+                canRetryWithAPIKey: hasKey,
+                retryWithAPIKey: hasKey ? onRetryAPIKey : nil
+            )
+        case .executableNotFound:
+            errorKind = .executableNotFound
+            notice = ACPNoticePrompt(
+                kind: .executableNotFound,
+                title: "未找到 ACP 可执行文件",
+                message: error.localizedDescription,
+                canRetryWithAPIKey: false,
+                retryWithAPIKey: nil
+            )
+        case .authRequired:
+            errorKind = .authRequired
+            notice = ACPNoticePrompt(
+                kind: .authRequired,
+                title: "ACP 尚未登录",
+                message: "请先在终端执行 `agy acp --login` 完成 Google 账号登录后重试。",
+                canRetryWithAPIKey: false,
+                retryWithAPIKey: nil
+            )
+        default:
+            return
+        }
+        guard let notice, let decision = ACPAlertPolicy.resolve(kind: errorKind, hasAPIKey: hasKey) else { return }
+        activeACPNotice = notice
+
+        let alert = NSAlert()
+        alert.messageText = notice.title
+        alert.informativeText = notice.message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: decision.primaryButtonTitle)
+        alert.addButton(withTitle: decision.secondaryButtonTitle)
+        if alert.runModal() == .alertFirstButtonReturn {
+            switch notice.kind {
+            case .quotaExceeded:
+                if decision.canRetryWithAPIKey {
+                    notice.retryWithAPIKey?()
+                } else {
+                    onOpenAISettingsRequested?()
+                }
+            case .executableNotFound:
+                onOpenAISettingsRequested?()
+            case .authRequired:
+                openACPTerminalLogin(configuredPath: config.acpConfig.executablePath)
+            }
+        }
+        activeACPNotice = nil
+    }
+
+    func openACPTerminalLogin(configuredPath: String) {
+        guard let resolved = ACPConfigParser.resolveExecutablePath(configured: configuredPath) else {
+            onOpenAISettingsRequested?()
+            return
+        }
+        let escaped = resolved.replacingOccurrences(of: "'", with: "'\\''")
+        let script = "tell application \"Terminal\" to do script \"'\(escaped)' acp --login\"\ntell application \"Terminal\" to activate"
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = ["-e", script]
+        try? task.run()
+    }
+
+    func shutdownACPBlocking() {
+        GeminiACPClient.shared.shutdownBlocking()
     }
 
     private func triggerMainFollowUps(sessionId: UUID, provider: AIProvider, modelId: String, userPrompt: String, assistantReply: String) {

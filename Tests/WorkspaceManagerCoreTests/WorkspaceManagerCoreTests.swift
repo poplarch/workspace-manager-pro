@@ -22,6 +22,9 @@ struct TestRunner {
         print("Running PipelineAndGapsTests...")
         try PipelineAndGapsTests.run()
 
-        print("ALL 6 TEST SUITES PASSED!")
+        print("Running ACPProtocolTests...")
+        try ACPProtocolTests.run()
+
+        print("ALL 7 TEST SUITES PASSED!")
     }
 }

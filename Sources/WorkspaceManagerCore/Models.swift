@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.8"
+public let APP_VERSION = "1.2.9"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,16 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.2.9",
+        date: "2026-12-30",
+        items: [
+            "接入官方 ACP 无头协议（默认优先使用本机 `agy acp` 复用 Google AI Pro 订阅额度，单常驻进程复用、15 分钟空闲回收、崩溃自愈，绝不读取认证凭据，权限请求默认拒绝）；额度上限时弹窗提示，仅在已配置备用 API Key 时提供单次重试。",
+            "ACP 模型列表与思考深度动态同步：与 API Key 列表彻底隔离，自动同步各模型支持的思考档位（如 Neon / Helium / Hydrogen 支持「低 / 中 / 高 / 极高」，Carbon / Claude 支持「低 / 中 / 高」，Orchestrator 自动隐藏）。",
+            "Quick Chat 隐藏与停止解耦：按 Esc 或失焦隐藏浮窗时继续在后台生成，仅点「停止」或「清空」才会中止，退出应用时自动清理。",
+            "设置页修复：修复「专用代理」与「API Base URL」占位符被 SwiftUI 自动识别为蓝色链接的问题。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.8",
         date: "2026-12-29",

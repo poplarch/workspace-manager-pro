@@ -71,6 +71,7 @@ final class AppState: ObservableObject {
     @Published var statusMessage: String = "就绪 | 按 ⌘? 查看帮助 | 支持拖拽文件或 ⌘V 粘贴路径"
 
     @Published var showSettingsSheet: Bool = false
+    @Published var settingsInitialPage: Int? = nil
     @Published var showHelpSheet: Bool = false
     @Published var showChangelogSheet: Bool = false
     @Published var noteEditorTargetPaths: [String]? = nil
@@ -125,6 +126,12 @@ final class AppState: ObservableObject {
         self.repo = repository
         self.ai = AIController(sessionDir: repository.sessionDir)
         self.sidebarWidth = CGFloat(max(160, min(600, repo.config.sidebarWidth)))
+        self.ai.onOpenAISettingsRequested = { [weak self] in
+            guard let self = self else { return }
+            self.settingsInitialPage = 3
+            self.showSettingsSheet = true
+            self.bringToFront()
+        }
         seedDemoIfEmpty()
         refreshTheme()
         refreshWorkspaceList()

@@ -1,17 +1,21 @@
 import Foundation
 
-public enum ThinkingLevel: String, Codable, CaseIterable, Identifiable {
+public enum ThinkingLevel: String, Codable, CaseIterable, Identifiable, Sendable {
     case low
     case medium
     case high
+    case xhigh
 
     public var id: String { rawValue }
+
+    public static let standardCases: [ThinkingLevel] = [.low, .medium, .high]
 
     public var displayName: String {
         switch self {
         case .low: return "低"
         case .medium: return "中"
         case .high: return "高"
+        case .xhigh: return "极高"
         }
     }
 
@@ -19,8 +23,12 @@ public enum ThinkingLevel: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .low: return "LOW"
         case .medium: return "MEDIUM"
-        case .high: return "HIGH"
+        case .high, .xhigh: return "HIGH"
         }
+    }
+
+    public var acpValue: String {
+        rawValue
     }
 
     public var geminiThinkingBudget: Int {
@@ -28,7 +36,19 @@ public enum ThinkingLevel: String, Codable, CaseIterable, Identifiable {
         case .low: return 1024
         case .medium: return 8192
         case .high: return 24576
+        case .xhigh: return 32768
         }
+    }
+
+    public func clamped(to supported: [ThinkingLevel]) -> ThinkingLevel {
+        guard !supported.isEmpty else { return self }
+        if supported.contains(self) { return self }
+        let order = ThinkingLevel.allCases
+        let targetIdx = order.firstIndex(of: self) ?? 0
+        if let lower = supported.last(where: { (order.firstIndex(of: $0) ?? 0) < targetIdx }) {
+            return lower
+        }
+        return supported.first ?? .medium
     }
 }
 
@@ -200,6 +220,8 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
     /// Replaces the first `handoffMessageCount` messages when the next provider request is built.
     public var handoffSummary: String
     public var handoffMessageCount: Int
+    /// Bound ACP session identifier for reusing context with a local ACP CLI process.
+    public var acpSessionId: String?
 
     public init(
         id: UUID = UUID(),
@@ -217,7 +239,8 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         followUpSuggestions: [String] = [],
         draftText: String = "",
         handoffSummary: String = "",
-        handoffMessageCount: Int = 0
+        handoffMessageCount: Int = 0,
+        acpSessionId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -235,6 +258,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         self.draftText = draftText
         self.handoffSummary = handoffSummary
         self.handoffMessageCount = handoffMessageCount
+        self.acpSessionId = acpSessionId
     }
 
     public init(from decoder: Decoder) throws {
@@ -255,6 +279,7 @@ public struct AIChatSession: Identifiable, Codable, Hashable {
         draftText = try c.decodeIfPresent(String.self, forKey: .draftText) ?? ""
         handoffSummary = try c.decodeIfPresent(String.self, forKey: .handoffSummary) ?? ""
         handoffMessageCount = try c.decodeIfPresent(Int.self, forKey: .handoffMessageCount) ?? 0
+        acpSessionId = try c.decodeIfPresent(String.self, forKey: .acpSessionId)
     }
 }
 
@@ -300,6 +325,11 @@ public struct AIConfig: Codable, Equatable {
     public var timeoutSeconds: Int = 120
     public var defaultModelId: String = "gemini-3-flash-preview"
     public var provider: AIProvider = .gemini
+    public var geminiConnectionMode: GeminiConnectionMode = .acp
+    public var acpConfig: ACPAgentConfig = .defaultAGY
+    public var acpModelId: String = ""
+    public var cachedACPModels: [ACPModelOption] = []
+    public var acpTierName: String = ""
     public var grokModelId: String = GrokTransport.defaultModelId
     public var grokThinkingLevel: ThinkingLevel = .medium
     public var thinkingLevel: ThinkingLevel = .medium
@@ -341,6 +371,11 @@ public struct AIConfig: Codable, Equatable {
         timeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? 120
         defaultModelId = try c.decodeIfPresent(String.self, forKey: .defaultModelId) ?? "gemini-3-flash-preview"
         provider = try c.decodeIfPresent(AIProvider.self, forKey: .provider) ?? .gemini
+        geminiConnectionMode = try c.decodeIfPresent(GeminiConnectionMode.self, forKey: .geminiConnectionMode) ?? .acp
+        acpConfig = try c.decodeIfPresent(ACPAgentConfig.self, forKey: .acpConfig) ?? .defaultAGY
+        acpModelId = try c.decodeIfPresent(String.self, forKey: .acpModelId) ?? ""
+        cachedACPModels = try c.decodeIfPresent([ACPModelOption].self, forKey: .cachedACPModels) ?? []
+        acpTierName = try c.decodeIfPresent(String.self, forKey: .acpTierName) ?? ""
         grokModelId = try c.decodeIfPresent(String.self, forKey: .grokModelId) ?? GrokTransport.defaultModelId
         grokThinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .grokThinkingLevel) ?? .medium
         thinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium

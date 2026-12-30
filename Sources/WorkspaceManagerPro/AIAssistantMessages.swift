@@ -14,8 +14,9 @@ extension AIAssistantView {
                 .font(.system(size: max(12, state.fontSize - 1)))
                 .foregroundColor(Color(hex: pal.textSec))
                 .lineSpacing(3)
-            if ai.apiKey.isEmpty {
-                Button("配置 API Key") {
+            if !ai.geminiReady && !ai.grokReady {
+                Button("前往设置配置 AI") {
+                    state.settingsInitialPage = 3
                     state.showSettingsSheet = true
                 }
                 .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1), height: 28))

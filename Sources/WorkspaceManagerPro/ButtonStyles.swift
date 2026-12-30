@@ -59,3 +59,20 @@ struct DangerButtonStyle: ButtonStyle {
             .contentShape(Rectangle())
     }
 }
+
+struct SolidDangerButtonStyle: ButtonStyle {
+    let palette: ThemePalette
+    let fontSize: CGFloat
+    var height: CGFloat = 30
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 12)
+            .frame(height: height)
+            .background(Color(hex: configuration.isPressed ? "#DC2626" : "#EF4444"))
+            .cornerRadius(6)
+            .contentShape(Rectangle())
+    }
+}

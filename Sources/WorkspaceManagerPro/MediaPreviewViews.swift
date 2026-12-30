@@ -47,7 +47,7 @@ struct MediaPreviewCardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(hex: palette.borderLight), lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .help("点击在浮窗中播放")
+            .help("播放")
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {

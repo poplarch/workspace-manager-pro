@@ -8,6 +8,37 @@ private final class MainWindowLocalState: ObservableObject {
     @Published var dragStartWidth: CGFloat? = nil
 }
 
+private struct TitlebarDragDoubleClickView: NSViewRepresentable {
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = DragDoubleClickNSView()
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let v = nsView as? DragDoubleClickNSView {
+            v.onDoubleClick = onDoubleClick
+        }
+    }
+
+    private final class DragDoubleClickNSView: NSView {
+        var onDoubleClick: (() -> Void)?
+
+        // Let mouseDown reach this view so double-click isn't swallowed by isMovableByWindowBackground.
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                onDoubleClick?()
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
+    }
+}
+
 struct MainWindowView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var updater: UpdateController
@@ -176,7 +207,7 @@ struct MainWindowView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("收起/展开侧边栏 (⌘B)")
+            .help("切换侧栏 (⌘B)")
 
             Rectangle()
                 .fill(Color(hex: pal.divider))
@@ -187,7 +218,10 @@ struct MainWindowView: View {
             navTabButton(title: "最近历史", tab: .history, pal: pal)
             navTabButton(title: "AI 助手", tab: .ai, pal: pal)
 
-            Spacer()
+            TitlebarDragDoubleClickView {
+                state.toggleMaximizeMainWindow()
+            }
+            .frame(minWidth: 16, maxWidth: .infinity, maxHeight: .infinity)
 
             if let rel = updater.availableRelease {
                 Button {
@@ -214,7 +248,7 @@ struct MainWindowView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("发现新版本 \(rel.tagName)，点击查看并下载更新")
+                .help("发现新版本 \(rel.tagName)，点击更新")
             }
 
             Button {
@@ -232,7 +266,7 @@ struct MainWindowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("查看快捷键与使用说明 (⌘?)")
+            .help("使用帮助 (⌘?)")
 
             Button {
                 state.showSettingsSheet = true
@@ -249,7 +283,7 @@ struct MainWindowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("打开设置选项 (⌘,)")
+            .help("设置 (⌘,)")
         }
         .padding(.leading, 86)
         .padding(.trailing, 14)
@@ -293,18 +327,20 @@ struct MainWindowView: View {
     private func workspaceDetailCard(pal: ThemePalette) -> some View {
         VStack(spacing: 10) {
             // Header row
-            HStack(spacing: 8) {
-                Text(state.isGlobalWsSearchActive ? "全部工作区检索" : (state.selectedWorkspaceName.isEmpty ? "未选择工作区" : state.selectedWorkspaceName))
-                    .font(.system(size: state.fontSize, weight: .semibold))
-                    .foregroundColor(Color(hex: pal.textStrong))
-
-                Text("\(state.filteredWsEntries.count) 项")
-                    .font(.system(size: max(11, state.fontSize - 2), weight: .semibold))
-                    .foregroundColor(Color(hex: pal.badgeText))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 2)
-                    .background(Color(hex: pal.badgeBg))
-                    .cornerRadius(10)
+            HStack(spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(state.isGlobalWsSearchActive ? "全部工作区检索" : (state.selectedWorkspaceName.isEmpty ? "未选择工作区" : state.selectedWorkspaceName))
+                        .font(.system(size: state.fontSize, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if !state.isGlobalWsSearchActive && !state.selectedWorkspaceName.isEmpty {
+                        Text(UXDisplayHelpers.workspaceMetaText(fileCount: state.wsEntries.count))
+                            .font(.system(size: max(11, state.fontSize - 2.5)).monospacedDigit())
+                            .foregroundStyle(Color(hex: pal.textMuted))
+                            .lineLimit(1)
+                    }
+                }
 
                 let missing = state.missingPathsInCurrentWs.count
                 if missing > 0 {
@@ -313,7 +349,7 @@ struct MainWindowView: View {
                     } label: {
                         Label("\(missing) 项失效", systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: max(11, state.fontSize - 2), weight: .semibold))
-                            .foregroundColor(Color(hex: pal.danger))
+                            .foregroundStyle(Color(hex: pal.danger))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 2)
                             .background(Color(hex: pal.dangerBg))
@@ -324,14 +360,14 @@ struct MainWindowView: View {
                             .cornerRadius(10)
                     }
                     .buttonStyle(.plain)
-                    .help("点击批量修复失效路径")
+                    .help("批量修复失效路径")
                 }
 
                 Spacer()
 
                 InlineFilterField(
                     text: $state.wsFilterText,
-                    placeholder: "过滤文件…",
+                    placeholder: UXDisplayHelpers.workspaceFilterPlaceholder,
                     palette: pal,
                     fontSize: max(12, state.fontSize - 1),
                     isFocused: $wsFilterFocused,
@@ -348,8 +384,8 @@ struct MainWindowView: View {
                         }
                     }
                 )
-                .frame(width: 240)
-                .help("支持文件名、全拼与首字母过滤 (⌘F)")
+                .frame(width: 220)
+                .help("搜索文件名、拼音或备注 (⌘F)")
             }
 
             // Sort preview banner
@@ -424,40 +460,43 @@ struct MainWindowView: View {
                 )
             }
 
-            // Bottom Action Row
+            // Bottom Action Row (ViewThatFits avoids button truncation at narrower widths)
             let btnFont = max(12, state.fontSize - 1)
+            let aiTargets = state.selectedWsPaths.isEmpty ? state.wsEntries.map(\.path) : Array(state.selectedWsPaths)
             HStack(spacing: 8) {
                 Button { state.browseAndAddFiles() } label: {
                     Label("添加文件", systemImage: "plus")
                 }
                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: btnFont))
-                .help("添加文件到当前工作区 (⌘O)")
+                .help("添加文件 (⌘O)")
 
-                Button { state.removeSelectedWsFiles() } label: {
-                    Label("移除", systemImage: "minus.circle")
+                if !state.selectedWsPaths.isEmpty {
+                    Button { state.removeSelectedWsFiles() } label: {
+                        Label("移除 (\(state.selectedWsPaths.count))", systemImage: "minus.circle")
+                    }
+                    .buttonStyle(DangerButtonStyle(palette: pal, fontSize: btnFont))
+                    .help("仅移除记录，不删原文件 (⌫)")
                 }
-                .buttonStyle(DangerButtonStyle(palette: pal, fontSize: btnFont))
-                .help("从工作区移除记录，不删除磁盘文件 (⌫)")
 
-                Button { state.moveWsRows(up: true) } label: {
-                    Label("上移", systemImage: "arrow.up")
+                Spacer(minLength: 8)
+
+                if !aiTargets.isEmpty {
+                    Button { state.sendFilesToAI(aiTargets) } label: {
+                        Label("AI 分析", systemImage: "sparkles")
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: btnFont))
+                    .help(state.selectedWsPaths.isEmpty ? "带全部文件去 AI 分析" : "带选中文件去 AI 分析")
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: btnFont))
-                .help("上移选中文件 (⌥↑)")
-
-                Button { state.moveWsRows(up: false) } label: {
-                    Label("下移", systemImage: "arrow.down")
-                }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: btnFont))
-                .help("下移选中文件 (⌥↓)")
-
-                Spacer()
 
                 Button { state.launchSelectedWorkspaces() } label: {
-                    Label("启动工作区", systemImage: "play.fill")
+                    Label(
+                        UXDisplayHelpers.openWorkspaceButtonTitle(fileCount: state.wsEntries.count),
+                        systemImage: "play.fill"
+                    )
                 }
                 .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: btnFont))
-                .help("批量打开当前工作区文件 (↩)")
+                .disabled(state.wsEntries.isEmpty)
+                .help("打开全部文件 (↩)，可拖拽排序")
             }
         }
         .padding(.horizontal, 14)
@@ -492,21 +531,50 @@ struct MainWindowView: View {
 
     @ViewBuilder
     private func emptyDropZone(pal: ThemePalette) -> some View {
-        VStack(spacing: 10) {
+        let showQuickStart = UXDisplayHelpers.shouldShowQuickStartGuide(
+            workspaceCount: state.workspaces.count,
+            currentFileCount: state.wsEntries.count
+        )
+        VStack(spacing: 14) {
             Spacer()
-            Text("工作区暂无文件")
-                .font(.system(size: state.fontSize + 1, weight: .semibold))
-                .foregroundColor(Color(hex: pal.text))
-            Text("拖放文件到此，或按 ⌘O 添加 / ⌘V 粘贴")
-                .font(.system(size: max(12, state.fontSize - 1)))
-                .foregroundColor(Color(hex: pal.textSec))
-            Button {
-                state.browseAndAddFiles()
-            } label: {
-                Label("添加文件", systemImage: "plus")
+            if showQuickStart {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("三步开始使用")
+                        .font(.system(size: state.fontSize + 2, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                    quickStartStep(num: "1", icon: "folder.badge.plus", title: "把常用文件拖进来（仅保存快捷方式）", actionTitle: "选择文件") {
+                        state.browseAndAddFiles()
+                    }
+                    quickStartStep(num: "2", icon: "clock.arrow.circlepath", title: "在「最近历史」按拼音秒找近期文档", actionTitle: "前往查看") {
+                        state.switchTab(.history)
+                    }
+                    quickStartStep(num: "3", icon: "sparkles", title: "一键把文件发给 AI 助手总结或追问", actionTitle: "打开 AI") {
+                        state.switchTab(.ai)
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: 460)
+                .background(Color(hex: pal.bgElevated))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                .cornerRadius(12)
+            } else {
+                Image(systemName: "tray.and.arrow.down")
+                    .font(.system(size: 28))
+                    .foregroundStyle(Color(hex: pal.textMuted))
+                Text("拖入文件或文件夹")
+                    .font(.system(size: state.fontSize + 1, weight: .semibold))
+                    .foregroundStyle(Color(hex: pal.text))
+                Text("仅保存快捷方式，不会移动或删除原文件")
+                    .font(.system(size: max(12, state.fontSize - 1.5)))
+                    .foregroundStyle(Color(hex: pal.textSec))
+                Button {
+                    state.browseAndAddFiles()
+                } label: {
+                    Label("选择文件", systemImage: "plus")
+                }
+                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .padding(.top, 2)
             }
-            .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
-            .padding(.top, 4)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -541,6 +609,28 @@ struct MainWindowView: View {
         }
     }
 
+    @ViewBuilder
+    private func quickStartStep(num: String, icon: String, title: String, actionTitle: String, action: @escaping () -> Void) -> some View {
+        let pal = state.palette
+        HStack(spacing: 10) {
+            Text(num)
+                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Color(hex: pal.accentText))
+                .frame(width: 22, height: 22)
+                .background(Color(hex: pal.accentTint))
+                .clipShape(Circle())
+            Image(systemName: icon)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color(hex: pal.textSec))
+            Text(title)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color(hex: pal.text))
+            Spacer(minLength: 8)
+            Button(actionTitle, action: action)
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 11.5, height: 24))
+        }
+    }
+
     // MARK: - Recent History Card
 
     @ViewBuilder
@@ -549,7 +639,7 @@ struct MainWindowView: View {
             HStack(spacing: 8) {
                 InlineFilterField(
                     text: $state.histFilterText,
-                    placeholder: "搜索文件（支持拼音、空格与、!排除）…",
+                    placeholder: UXDisplayHelpers.historySearchPlaceholder,
                     palette: pal,
                     fontSize: max(12, state.fontSize - 1),
                     isFocused: $histFilterFocused,
@@ -568,15 +658,7 @@ struct MainWindowView: View {
                         }
                     }
                 )
-                .help("支持全拼/首字母；空格=与，|=或，!=排除，/=查路径 (⌘F)")
-
-                Text("\(state.filteredHistoryEntries.count) 项")
-                    .font(.system(size: max(11, state.fontSize - 2), weight: .semibold).monospacedDigit())
-                    .foregroundColor(Color(hex: pal.badgeText))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(Color(hex: pal.badgeBg))
-                    .cornerRadius(10)
+                .help("搜索文件名、拼音或路径 (⌘F)")
 
                 let histBtnFont = max(12, state.fontSize - 1)
                 Button { state.refreshHistoryTab() } label: {
@@ -585,11 +667,17 @@ struct MainWindowView: View {
                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: histBtnFont))
                 .help("刷新最近历史列表")
 
-                Button { state.restoreAutosavedSession() } label: {
-                    Label("恢复会话", systemImage: "bolt.fill")
+                Button { state.saveHistorySheetActive = true } label: {
+                    Label("存为工作区", systemImage: "folder.badge.plus")
                 }
                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: histBtnFont))
-                .help("按分类限流顺序恢复最近文档 (⌘R)")
+                .help("保存为新工作区 (⌘S)")
+
+                Button { state.restoreAutosavedSession() } label: {
+                    Label("恢复上次", systemImage: "bolt.fill")
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: histBtnFont))
+                .help("按上限重新打开上次文档 (⇧⌘R)")
             }
 
             HStack(spacing: 8) {
@@ -601,7 +689,7 @@ struct MainWindowView: View {
                         } label: {
                             Text(category.displayName)
                                 .font(.system(size: max(11.5, state.fontSize - 1.5), weight: active ? .semibold : .regular))
-                                .foregroundColor(Color(hex: active ? pal.accentText : pal.textSec))
+                                .foregroundStyle(Color(hex: active ? pal.accentText : pal.textSec))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
                                 .background(active ? Color(hex: pal.accentTint) : Color.clear)
@@ -617,7 +705,37 @@ struct MainWindowView: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(hex: pal.borderLight), lineWidth: 1))
                 .cornerRadius(7)
 
+                if histFilterFocused || !state.histFilterText.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(UXDisplayHelpers.historySyntaxChips) { chip in
+                            Button(chip.label) {
+                                state.histFilterText = UXDisplayHelpers.appendSyntaxToken(
+                                    query: state.histFilterText,
+                                    token: chip.token
+                                )
+                                histFilterFocused = true
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: pal.textSec))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color(hex: pal.bgElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                            .cornerRadius(5)
+                        }
+                    }
+                }
+
                 Spacer()
+
+                Text("\(state.filteredHistoryEntries.count) 项")
+                    .font(.system(size: max(11, state.fontSize - 2), weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(hex: pal.badgeText))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: pal.badgeBg))
+                    .cornerRadius(10)
             }
 
             FileTableView(
@@ -655,19 +773,43 @@ struct MainWindowView: View {
                 }
             )
 
-            let histFooterFont = max(12, state.fontSize - 1)
-            HStack(spacing: 8) {
-                Button { state.restoreSelectedHistory() } label: {
-                    Label("打开选中", systemImage: "arrow.up.forward.square")
-                }
-                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: histFooterFont))
+            if UXDisplayHelpers.shouldShowHistorySelectionBar(selectedCount: state.selectedHistoryPaths.count) {
+                let histFooterFont = max(12, state.fontSize - 1)
+                HStack(spacing: 8) {
+                    Text(UXDisplayHelpers.historySelectionSummary(selectedCount: state.selectedHistoryPaths.count))
+                        .font(.system(size: histFooterFont, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                        .padding(.horizontal, 4)
 
-                Button { state.addHistoryToCurrentWorkspace() } label: {
-                    Label("添加到工作区", systemImage: "plus")
-                }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: histFooterFont))
+                    Button { state.restoreSelectedHistory() } label: {
+                        Label("打开", systemImage: "arrow.up.forward.square")
+                    }
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: histFooterFont))
 
-                Spacer()
+                    Button { state.addHistoryToCurrentWorkspace() } label: {
+                        Label("添加到工作区", systemImage: "plus")
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: histFooterFont))
+
+                    Button { state.sendFilesToAI(Array(state.selectedHistoryPaths)) } label: {
+                        Label("AI 分析", systemImage: "sparkles")
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: histFooterFont))
+
+                    Spacer()
+
+                    Button("取消选择") {
+                        state.selectedHistoryPaths.removeAll()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: histFooterFont))
+                    .foregroundStyle(Color(hex: pal.textSec))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(hex: pal.bgElevated))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                .cornerRadius(8)
             }
         }
         .padding(.horizontal, 14)

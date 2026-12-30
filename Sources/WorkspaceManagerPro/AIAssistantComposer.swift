@@ -59,7 +59,7 @@ extension AIAssistantView {
                 .popover(isPresented: $local.showWorkspacePicker, arrowEdge: .top) {
                     workspaceFilePickerPopover(pal: pal)
                 }
-                .help("从工作区追加文件到对话")
+                .help("添加工作区文件")
 
                 let actions = contextualQuickActions(for: session)
                 ForEach(actions) { action in
@@ -80,7 +80,7 @@ extension AIAssistantView {
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
                     .cornerRadius(6)
                     .disabled(ai.isStreaming)
-                    .help(action.sendsImmediately ? "直接发送：\(action.prompt)" : "填入提问模板：\(action.prompt)")
+                    .help(action.sendsImmediately ? "发送：\(action.prompt)" : "填入：\(action.prompt)")
                 }
                 Spacer()
             }
@@ -89,7 +89,7 @@ extension AIAssistantView {
                 MultilineChatInputView(
                     text: $ai.composerText,
                     measuredHeight: $local.composerHeight,
-                    placeholder: "输入问题（↩ 发送 · ⇧↩ 换行 · 支持粘贴或拖入文件）",
+                    placeholder: UXDisplayHelpers.aiComposerPlaceholder,
                     fontSize: state.fontSize,
                     textColorHex: pal.textStrong,
                     placeholderColorHex: pal.textMuted,
@@ -279,17 +279,28 @@ extension AIAssistantView {
                 HStack(spacing: 6) {
                     ForEach(providers, id: \.self) { provider in
                         let selected = provider == local.modelPickerProvider
+                        let badge = UXDisplayHelpers.modelSourceBadge(
+                            provider: provider,
+                            geminiMode: ai.config.geminiConnectionMode,
+                            acpReady: ai.geminiACPReady,
+                            grokSignedIn: ai.grokSignedIn
+                        )
                         Button {
                             local.modelPickerProvider = provider
                         } label: {
-                            Text(provider.displayName)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Color(hex: selected ? pal.accentText : pal.textSec))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color(hex: selected ? pal.accentTint : pal.bgElevated))
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(Color(hex: selected ? pal.accent : pal.border), lineWidth: 1))
+                            HStack(spacing: 4) {
+                                Text(provider.displayName)
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(badge)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .opacity(0.8)
+                            }
+                            .foregroundStyle(Color(hex: selected ? pal.accentText : pal.textSec))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(hex: selected ? pal.accentTint : pal.bgElevated))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color(hex: selected ? pal.accent : pal.border), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
@@ -356,20 +367,28 @@ extension AIAssistantView {
                             } ?? false
                             if crossing && hasTalk && ai.handoffStatus.isEmpty && !ai.isStreaming {
                                 let target = choice.provider.displayName
-                                let alert = NSAlert()
-                                alert.messageText = "切换到 \(target)"
-                                alert.informativeText = "可以直接切换并带上全文，或先用当前模型把已有对话压成摘要，再交给 \(target)。上面的原文会留在这条对话里，之后发出去的只有摘要和新发言。"
-                                alert.alertStyle = .informational
-                                alert.addButton(withTitle: "交给 \(target) 并附上摘要")
-                                alert.addButton(withTitle: "直接切换")
-                                alert.addButton(withTitle: "取消")
-                                let choiceResult = alert.runModal()
+                                let provider = choice.provider
+                                let modelId = choice.modelId
                                 local.showModelPopover = false
-                                if choiceResult == .alertFirstButtonReturn {
-                                    ai.handoffCurrentSession(to: choice.provider, modelId: choice.modelId)
-                                } else if choiceResult == .alertSecondButtonReturn {
-                                    ai.selectChatModel(provider: choice.provider, modelId: choice.modelId)
-                                }
+                                AppAlertPresenter.show(
+                                    palette: pal,
+                                    config: AppAlertConfig(
+                                        tone: .accent,
+                                        symbol: "arrow.triangle.branch",
+                                        title: "切换到 \(target)",
+                                        message: "可直接带上全文切换，或先压成摘要再交给 \(target)；原文仍保留在当前对话中。",
+                                        width: 460,
+                                        buttons: [
+                                            AppAlertButton("取消", role: .cancel),
+                                            AppAlertButton("直接切换", role: .secondary) {
+                                                ai.selectChatModel(provider: provider, modelId: modelId)
+                                            },
+                                            AppAlertButton("摘要并切换", role: .primary) {
+                                                ai.handoffCurrentSession(to: provider, modelId: modelId)
+                                            }
+                                        ]
+                                    )
+                                )
                             } else {
                                 ai.selectChatModel(provider: choice.provider, modelId: choice.modelId)
                                 local.showModelPopover = false

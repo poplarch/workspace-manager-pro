@@ -46,7 +46,7 @@ struct ShortcutRecorderField: View {
                 .stroke(Color(hex: recorder.isRecording ? pal.focusBorder : pal.border), lineWidth: recorder.isRecording ? 1.5 : 1)
         )
         .cornerRadius(6)
-        .help(hasActiveShortcut ? "当前热键：\(shortcut)（点击重新录制，Backspace 清空）" : placeholder)
+        .help(hasActiveShortcut ? "点击改键，退格清空" : placeholder)
     }
 
     private var hasActiveShortcut: Bool {

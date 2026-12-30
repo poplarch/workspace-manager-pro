@@ -196,11 +196,11 @@ extension AppState {
 
     func launchWorkspace(named name: String) {
         let paths = repo.loadFileList(url: repo.wsURL(name))
-        let opened = openPaths(paths, skipBatchConfirm: false)
-        if opened > 0 {
-            statusMessage = "已启动工作区 [\(name)]（打开 \(opened) 个文件）"
-            if repo.config.hideAfterLaunch {
-                hideToBackground()
+        openPaths(paths, skipBatchConfirm: false) { [weak self] opened in
+            guard let self, opened > 0 else { return }
+            self.statusMessage = "已启动工作区 [\(name)]（打开 \(opened) 个文件）"
+            if self.repo.config.hideAfterLaunch {
+                self.hideToBackground()
             }
         }
     }
@@ -212,63 +212,70 @@ extension AppState {
         for ws in targets {
             allPaths.append(contentsOf: repo.loadFileList(url: repo.wsURL(ws)))
         }
-        let opened = openPaths(allPaths, skipBatchConfirm: false)
-        if opened > 0 {
-            statusMessage = "已启动工作区（打开 \(opened) 个文件）"
-            if repo.config.hideAfterLaunch {
-                hideToBackground()
+        openPaths(allPaths, skipBatchConfirm: false) { [weak self] opened in
+            guard let self, opened > 0 else { return }
+            self.statusMessage = "已启动工作区（打开 \(opened) 个文件）"
+            if self.repo.config.hideAfterLaunch {
+                self.hideToBackground()
             }
         }
     }
 
     @discardableResult
-    func openPaths(_ paths: [String], skipBatchConfirm: Bool = false) -> Int {
+    func openPaths(_ paths: [String], skipBatchConfirm: Bool = false, onComplete: ((Int) -> Void)? = nil) -> Int {
         let fm = FileManager.default
         let valid = paths.filter { fm.fileExists(atPath: $0) }
         let missingCount = paths.count - valid.count
 
         guard !valid.isEmpty else {
             if missingCount > 0 {
-                let alert = NSAlert()
-                alert.messageText = "无法打开文件"
-                alert.informativeText = "所选工作区中的 \(missingCount) 个路径均已失效，请先修复或更新文件列表。"
-                alert.alertStyle = .informational
-                alert.addButton(withTitle: "确定")
-                alert.runModal()
+                AppAlertPresenter.info(
+                    palette: palette,
+                    tone: .info,
+                    symbol: "exclamationmark.circle.fill",
+                    title: "无法打开文件",
+                    message: "所选中的 \(missingCount) 个路径均已失效，请先修复或更新列表。"
+                )
             } else {
                 statusMessage = "工作区为空，暂无可打开的文件"
             }
+            onComplete?(0)
             return 0
+        }
+
+        let performOpen = { [weak self] () -> Int in
+            guard let self else { return 0 }
+            var opened = 0
+            for p in valid {
+                NSWorkspace.shared.open(URL(fileURLWithPath: p))
+                opened += 1
+            }
+            if opened > 0 {
+                self.statusMessage = missingCount > 0
+                    ? "已打开 \(opened) 个文件（跳过 \(missingCount) 个失效路径）"
+                    : "已打开 \(opened) 个文件"
+            }
+            onComplete?(opened)
+            return opened
         }
 
         switch BatchOpen.confirmation(validCount: valid.count, skipBatchConfirm: skipBatchConfirm) {
         case .needsConfirmation:
-            let alert = NSAlert()
-            alert.messageText = "高风险操作确认"
-            var msg = "即将同时打开 \(valid.count) 个文件，可能导致系统短暂卡顿或打开大量窗口。\n确定继续吗？"
-            if missingCount > 0 {
-                msg += "\n（另有 \(missingCount) 个失效路径将自动跳过）"
-            }
-            alert.informativeText = msg
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "继续打开")
-            alert.addButton(withTitle: "取消")
-            guard alert.runModal() == .alertFirstButtonReturn else { return 0 }
+            let detail = missingCount > 0 ? "另有 \(missingCount) 个失效路径将自动跳过" : nil
+            AppAlertPresenter.confirm(
+                palette: palette,
+                tone: .warning,
+                symbol: "square.on.square.fill",
+                title: "批量打开 \(valid.count) 个文件",
+                message: "同时打开大量文件可能导致系统短暂卡顿或弹出多个窗口，确定继续吗？",
+                detail: detail,
+                confirmTitle: "继续打开",
+                onConfirm: { _ = performOpen() }
+            )
+            return 0
         case .proceed, .alreadyConfirmed:
-            break
+            return performOpen()
         }
-
-        var opened = 0
-        for p in valid {
-            NSWorkspace.shared.open(URL(fileURLWithPath: p))
-            opened += 1
-        }
-        if opened > 0 {
-            statusMessage = missingCount > 0
-                ? "已打开 \(opened) 个文件（跳过 \(missingCount) 个失效路径）"
-                : "已打开 \(opened) 个文件"
-        }
-        return opened
     }
 
     func revealInFinder(_ paths: [String]) {
@@ -285,33 +292,45 @@ extension AppState {
 
         let previewNames = valid.prefix(3).map { ($0 as NSString).lastPathComponent }.joined(separator: "、")
         let suffix = valid.count > 3 ? " 等共 \(valid.count) 项" : "（共 \(valid.count) 项）"
-        let alert = NSAlert()
-        alert.messageText = "移到废纸篓确认"
-        alert.informativeText = "确定要将磁盘上的实际文件移到废纸篓吗？\n\(previewNames)\(suffix)"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "移到废纸篓")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        AppAlertPresenter.confirm(
+            palette: palette,
+            tone: .destructive,
+            symbol: "trash.fill",
+            title: "移到废纸篓",
+            message: "确定将磁盘上的原文件移到废纸篓吗？可在访达废纸篓或按 ⌘Z 恢复。",
+            detail: "\(previewNames)\(suffix)",
+            confirmTitle: "移到废纸篓",
+            isDestructive: true,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                self.performMoveToTrash(valid)
+            }
+        )
+    }
 
+    private func performMoveToTrash(_ valid: [String]) {
         let outcome = UserFileGateway.trashEverywhere(repo: repo, paths: valid)
         for failure in outcome.failures {
             AppLogger.shared.error("Trash failed for \(failure.path): \(failure.message)")
         }
         if !outcome.failures.isEmpty {
-            let alert = NSAlert()
-            alert.messageText = "部分文件未能移到废纸篓"
-            alert.informativeText = outcome.failures
+            let detail = outcome.failures
                 .map { "\(($0.path as NSString).lastPathComponent)：\($0.message)" }
                 .joined(separator: "\n")
-            alert.alertStyle = .warning
-            alert.runModal()
-        }
-        if case .failed(let message) = outcome.lists {
-            let alert = NSAlert()
-            alert.messageText = "废纸篓后的列表更新未完成"
-            alert.informativeText = message
-            alert.alertStyle = .warning
-            alert.runModal()
+            AppAlertPresenter.info(
+                palette: palette,
+                tone: .warning,
+                title: "部分文件未能移到废纸篓",
+                message: "以下文件处理失败，请检查权限或文件占用状态。",
+                detail: detail
+            )
+        } else if case .failed(let message) = outcome.lists {
+            AppAlertPresenter.info(
+                palette: palette,
+                tone: .warning,
+                title: "列表更新未完成",
+                message: message
+            )
         }
         if !outcome.trashed.isEmpty {
             wsEntriesCache.removeAll()

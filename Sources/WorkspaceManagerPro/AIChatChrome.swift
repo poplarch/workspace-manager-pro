@@ -45,7 +45,7 @@ struct FollowUpSuggestionsBar: View {
                             .cornerRadius(14)
                         }
                         .buttonStyle(.plain)
-                        .help("点击填入输入框编辑：\(question)")
+                        .help("点击填入输入框")
                     }
                 }
             }
@@ -129,7 +129,7 @@ struct FlowWrapChips: View {
                     .background(Color(hex: pal.badgeBg))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.borderLight), lineWidth: 1))
                     .cornerRadius(8)
-                    .help(att.exists ? "点击预览：\(att.name)\n\(att.path)" : "文件不存在：\(att.path)")
+                    .help(att.exists ? "预览：\(att.name)" : "文件已不存在：\(att.name)")
                 }
             }
         }

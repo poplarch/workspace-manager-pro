@@ -21,7 +21,7 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 
 ### 1. Workspace Management: Organize Files Without Moving Originals
 - **Zero-intrusion links**: Group scattered documents into workspaces. `⌫` removes only the list entry and `⌘Z` restores it. **Move to Trash** from the context menu deletes the file, updates every workspace list, and `⌘Z` can put the file back.
-- **Native Finder feel**: Pin frequent workspaces to the top, reorder by dragging, add file notes, fix broken paths automatically, rename original files in place with `⌥↩`, and preview any file instantly with `Space` (Quick Look).
+- **Native Finder feel**: Pin frequent workspaces to the top, reorder by dragging, add file notes, fix broken paths automatically, rename original files in place with `⌥↩`, **double-click column dividers to auto-fit widths**, hover rows for crisp quick-action buttons (Preview / Finder / AI), and preview any file instantly with `Space` (Quick Look).
 
 ### 2. Find Any File in 1 Second: Pinyin, Initials & Smart Filters
 - **Type-to-filter**: Start typing directly inside the file list to filter immediately — supports full Chinese Pinyin and initials.
@@ -43,7 +43,8 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 - **Rich rendering & updates**: Mermaid diagrams, KaTeX math, highlighted code, video cards, and follow-up suggestions. Gemini and Grok secrets stay in the login keychain, not in session files. Built-in **GitHub Releases auto-updater** lets you download and overwrite-install new releases in one click.
 
 ### 5. Dual Themes & Keyboard-First Workflow
-- Built-in **GitHub Light** and **JetBrains IDEA Dark** themes with system-sync and scheduled auto-switching, plus live UI font scaling (12–20px).
+- **Refined desktop UX**: Features **Antigravity-style sidebar hover preview cards** (instant warm-glide across sibling items), **unified macOS Settings-style dialogs**, **titlebar double-click maximize/restore**, exact window geometry persistence, and snappy `350ms` tooltips with right-aligned context-menu shortcuts.
+- **Dual themes**: Built-in **GitHub Light** and **JetBrains IDEA Dark** themes with system-sync and scheduled auto-switching, plus live UI font scaling (12–20px).
 - **Hold `⌘` cheat badges**: Hold `⌘` to reveal `⌘1~⌘9` (switch workspaces or AI sessions) and `⌘N` badges; toggle the main window globally with `Ctrl+Cmd+W`.
 
 ---
@@ -86,11 +87,14 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 | :--- | :--- | :--- |
 | **Global** | `Ctrl+Cmd+W` | Show / hide main window (customizable) |
 | | `Ctrl+Alt+Space` | Toggle Quick Chat floating window (customizable) |
+| | Double-click titlebar | Maximize / restore main window |
 | **Navigation** | `⌃Tab` / `⇧⌘1~3` | Switch between Workspaces / History / AI Assistant |
 | | `⌘1 ~ ⌘9` | Jump to workspace or AI session 1–9 (hold `⌘` for badges) |
 | | `↑ / ↓` | Previous / next workspace or AI session (`⌥⌘↑/↓` inside AI input) |
 | **Files & Search** | `⌘F` / Type directly | Search or instant-filter files (Pinyin, `ext:`, `all:`) |
 | | `Space` / `↩` / `⌘↩` | Quick Look / Open file / Reveal in Finder |
+| | `⌘C` / `⇧⌘C` | Copy files / Copy paths |
+| | Double-click divider | Auto-fit table column width |
 | | `⌘S` / `⌫` / `⌘Z` | Save as new workspace / Remove entry / Undo |
 | **AI Chat** | `↩` / `⇧↩` | Send message / New line |
 | | `⌘K` / `⌘F` | Global AI session search / Find in current session (`Esc` closes) |
@@ -109,7 +113,7 @@ Press `⌘?` inside the app for the complete shortcut reference.
 Requires macOS 13+ and Xcode Command Line Tools (Swift 5.9+):
 
 ```bash
-# Run automated test suites
+# Run all 13 automated test suites & regression gates
 swift run --build-system native WorkspaceManagerCoreTestRunner
 
 # Build Universal Binary (.app + .dmg)

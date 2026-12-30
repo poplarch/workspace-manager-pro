@@ -34,6 +34,15 @@ struct TestRunner {
         print("Running SessionScrollPolicyTests...")
         try SessionScrollPolicyTests.run()
 
-        print("ALL 10 TEST SUITES PASSED!")
+        print("Running UXDisplayHelpersTests...")
+        try UXDisplayHelpersTests.run()
+
+        print("Running WindowGeometryPolicyTests...")
+        try WindowGeometryPolicyTests.run()
+
+        print("Running RegressionCoverageTests...")
+        try RegressionCoverageTests.run()
+
+        print("ALL 13 TEST SUITES PASSED!")
     }
 }

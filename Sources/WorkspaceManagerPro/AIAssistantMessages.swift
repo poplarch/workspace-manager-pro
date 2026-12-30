@@ -6,28 +6,60 @@ import WorkspaceManagerCore
 extension AIAssistantView {
     @ViewBuilder
     func emptyChatPlaceholder(pal: ThemePalette) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("AI 助手")
-                .font(.system(size: state.fontSize + 2, weight: .semibold))
-                .foregroundColor(Color(hex: pal.textStrong))
-            Text("拖放文件、从下方「工作区文件」追加文档，或按 \(ai.config.quickChatHotkey) 呼出快捷浮窗。")
-                .font(.system(size: max(12, state.fontSize - 1)))
-                .foregroundColor(Color(hex: pal.textSec))
-                .lineSpacing(3)
-            if !ai.geminiReady && !ai.grokReady {
-                Button("前往设置配置 AI") {
-                    state.settingsInitialPage = 3
-                    state.showSettingsSheet = true
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color(hex: "#8B5CF6"))
+                    .cornerRadius(9)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AI 助手")
+                        .font(.system(size: state.fontSize + 2, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                    Text("拖放文件、粘贴截图，或随时按 \(ai.config.quickChatHotkey) 呼出浮窗")
+                        .font(.system(size: max(12, state.fontSize - 1.5)))
+                        .foregroundStyle(Color(hex: pal.textSec))
                 }
-                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1), height: 28))
-                .padding(.top, 4)
+                Spacer()
+            }
+
+            if !ai.geminiReady && !ai.grokReady {
+                HStack(spacing: 8) {
+                    Button {
+                        state.settingsInitialPage = 3
+                        state.showSettingsSheet = true
+                    } label: {
+                        Label("配置 AI（推荐订阅）", systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1), height: 28))
+                }
+            } else {
+                HStack(spacing: 8) {
+                    aiCapabilityChip(icon: "paperclip", text: "拖入文档/图片", pal: pal)
+                    aiCapabilityChip(icon: "magnifyingglass", text: "⌘K 搜索历史对话", pal: pal)
+                    aiCapabilityChip(icon: "macwindow.on.rectangle", text: "快捷浮窗", pal: pal)
+                }
             }
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(hex: pal.bgElevated))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
-        .cornerRadius(10)
+        .background(Color(hex: pal.bgCard))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+        .cornerRadius(12)
+    }
+
+    @ViewBuilder
+    private func aiCapabilityChip(icon: String, text: String, pal: ThemePalette) -> some View {
+        Label(text, systemImage: icon)
+            .font(.system(size: 11.5))
+            .foregroundStyle(Color(hex: pal.textSec))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Color(hex: pal.bgElevated))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+            .cornerRadius(6)
     }
 
     func messageRow(
@@ -143,12 +175,12 @@ private struct AIMessageRow: View, Equatable {
                     .overlay(
                         RightClickMenuOverlay {
                             let menu = NSMenu()
-                            menu.addItem(ActionMenuItem("复制提问", symbol: "doc.on.doc") {
+                            menu.addItem(ActionMenuItem("复制", symbol: "doc.on.doc") {
                                 MarkdownClipboardHelper.copyMarkdown(msg.content)
                             })
                             if !isStreaming {
                                 menu.addItem(.separator())
-                                menu.addItem(ActionMenuItem("删除此条记录", symbol: "trash") {
+                                menu.addItem(ActionMenuItem("删除消息", symbol: "trash") {
                                     onDelete(msg.id)
                                 })
                             }
@@ -163,7 +195,7 @@ private struct AIMessageRow: View, Equatable {
                     let grokSummary = msg.modelId.lowercased().contains("grok")
                     let isThinkingLive = isLastMessage && isStreaming && msg.content.isEmpty
                     let thinkTitle = isThinkingLive
-                        ? "\(grokSummary ? "思考摘要" : "思考中")（\(msg.thinking.count) 字）..."
+                        ? "\(grokSummary ? "思考摘要" : "思考中")（\(msg.thinking.count) 字）…"
                         : "\(grokSummary ? "思考摘要" : "思考过程")（\(msg.thinking.count) 字）"
                     DisclosureGroup(thinkTitle) {
                         MarkdownTextView(
@@ -182,7 +214,7 @@ private struct AIMessageRow: View, Equatable {
                 }
 
                 if msg.content.isEmpty && isStreaming {
-                    Text("正在生成回答...")
+                    Text("正在生成回答…")
                         .font(.system(size: fontSize))
                         .foregroundColor(Color(hex: pal.textSec))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -284,7 +316,7 @@ private struct AIMessageRow: View, Equatable {
                                     .foregroundColor(Color(hex: pal.textSec))
                             }
                             .buttonStyle(.plain)
-                            .help("使用当前模型、思考深度与联网配置重新生成")
+                            .help("按当前设置重新回答")
                         }
 
                         CopyActionButton(
@@ -306,7 +338,7 @@ private struct AIMessageRow: View, Equatable {
                         ) {
                             MarkdownClipboardHelper.copyRichText(msg.content, fontSize: fontSize)
                         }
-                        .help("带标题、加粗、列表样式粘贴到 Word / 飞书 / 备忘录")
+                        .help("复制为富文本，可直接贴到 Word 或飞书")
                     }
                 }
             }
@@ -334,7 +366,7 @@ private struct AIMessageRow: View, Equatable {
                                 onRegenerate()
                             })
                         }
-                        menu.addItem(ActionMenuItem("删除此条记录", symbol: "trash") {
+                        menu.addItem(ActionMenuItem("删除消息", symbol: "trash") {
                             onDelete(msg.id)
                         })
                     }
@@ -348,7 +380,7 @@ private struct AIMessageRow: View, Equatable {
                         ProgressView()
                             .controlSize(.small)
                             .scaleEffect(0.7)
-                        Text("正在生成猜你想问...")
+                        Text("正在生成猜你想问…")
                             .font(.system(size: max(11, fontSize - 2.5)))
                             .foregroundColor(Color(hex: pal.textMuted))
                     }

@@ -41,6 +41,8 @@ private final class SettingsDraft: ObservableObject {
     @Published var aiSystemPrompt: String
     @Published var aiTestStatus: String = ""
     @Published var aiTesting: Bool = false
+    @Published var aiProxyTestStatus: String = ""
+    @Published var aiProxyTesting: Bool = false
 
     init(config c: AppConfig, aiConfig: AIConfig, apiKey: String, grokAPIKey: String) {
         self.fontSize = c.fontSize
@@ -177,10 +179,10 @@ struct SettingsDialogView: View {
     private func pageHeader(pal: ThemePalette) -> some View {
         let meta: (title: String, subtitle: String) = {
             switch draft.selectedPage {
-            case 0: return ("外观与主题", "字号、浅深主题与窗口启动行为")
-            case 1: return ("会话与恢复", "历史扫描上限、自动备份与分类恢复限制")
-            case 2: return ("系统与热键", "全局快捷键、关闭行为、日志与软件更新")
-            default: return ("AI 与模型", "配置默认供应商、凭据、网络代理与 Quick Chat")
+            case 0: return ("外观与主题", "字号、主题与启动行为")
+            case 1: return ("会话与恢复", "历史记录、自动备份与批量恢复")
+            case 2: return ("系统与热键", "快捷键、窗口行为、日志与更新")
+            default: return ("AI 与模型", "AI 服务、账号凭据、代理与快捷提问")
             }
         }()
 
@@ -268,7 +270,7 @@ struct SettingsDialogView: View {
     @ViewBuilder
     private func appearancePage(pal: ThemePalette) -> some View {
         settingsSection(pal: pal) {
-            settingRow(title: "界面字号", desc: "调整文件列表文字与表格行高（12–20 pt）", pal: pal) {
+            settingRow(title: "界面字号", desc: "调整列表文字和行高", pal: pal) {
                 HStack(spacing: 6) {
                     NumericStepperView(value: $draft.fontSize, range: 12...20, palette: pal)
                     Text("pt")
@@ -279,7 +281,7 @@ struct SettingsDialogView: View {
 
             rowDivider(pal: pal)
 
-            settingRow(title: "界面主题", desc: "浅色、深色、跟随系统或定时切换", pal: pal) {
+            settingRow(title: "界面主题", desc: "浅色、深色、跟随系统或定时", pal: pal) {
                 Picker("界面主题", selection: $draft.themeMode) {
                     ForEach(ThemeMode.allCases) { m in
                         Text(m.displayName).tag(m.rawValue)
@@ -291,7 +293,7 @@ struct SettingsDialogView: View {
 
             if draft.themeMode == "schedule" {
                 rowDivider(pal: pal)
-                settingRow(title: "深色时间段", desc: "每日 24 小时制定时切换为深色", pal: pal) {
+                settingRow(title: "深色时间段", desc: "每天自动启用深色模式", pal: pal) {
                     HStack(spacing: 6) {
                         NumericStepperView(value: $draft.darkStartHour, range: 0...23, palette: pal, fieldWidth: 34)
                         Text("时至")
@@ -309,7 +311,7 @@ struct SettingsDialogView: View {
 
             toggleRow(
                 title: "启动后自动隐藏主窗口",
-                desc: "打开应用后静默驻留菜单栏，通过热键唤醒",
+                desc: "启动后驻留菜单栏，按热键唤醒",
                 isOn: $draft.hideAfterLaunch,
                 pal: pal
             )
@@ -318,8 +320,8 @@ struct SettingsDialogView: View {
 
     @ViewBuilder
     private func sessionPage(pal: ThemePalette) -> some View {
-        settingsSection(title: "历史扫描与快照", pal: pal) {
-            settingRow(title: "自动快照频率", desc: "定期备份近期活动文档列表", pal: pal) {
+        settingsSection(title: "历史与备份", pal: pal) {
+            settingRow(title: "自动快照频率", desc: "定期记录最近打开的文件", pal: pal) {
                 HStack(spacing: 6) {
                     NumericStepperView(value: $draft.autoSaveInterval, range: 1...60, palette: pal)
                     Text("分钟")
@@ -331,7 +333,7 @@ struct SettingsDialogView: View {
 
             rowDivider(pal: pal)
 
-            settingRow(title: "最近历史扫描上限", desc: "每个分类最多保留的近期文件数（10–200）", pal: pal) {
+            settingRow(title: "最近历史扫描上限", desc: "每个分类最多显示的条数", pal: pal) {
                 HStack(spacing: 6) {
                     NumericStepperView(value: $draft.maxScanFiles, range: 10...200, palette: pal, fieldWidth: 46)
                     Text("项")
@@ -344,7 +346,7 @@ struct SettingsDialogView: View {
 
         settingsSection(
             title: "分类恢复上限",
-            footer: "执行「恢复会话」时，各类文档一次最多自动打开的数量（0 表示跳过该类型）。",
+            footer: "点击「恢复上次」时，每类文件最多打开的数量（0 为跳过）。",
             pal: pal
         ) {
             HStack(spacing: 12) {
@@ -362,9 +364,9 @@ struct SettingsDialogView: View {
         let conflict = HotkeyHelper.checkConflict(draft.globalHotkey, otherHotkey: draft.aiQuickHotkey)
         settingsSection(title: "快捷键与窗口", pal: pal) {
             settingRow(
-                title: "全局唤醒快捷键",
-                desc: "点击右侧框后直接按下组合键录制",
-                tip: "默认 Ctrl+Cmd+W。点击录制框后直接按下组合键（如 ⌥Space 或 ⌘⇧Space），按 Backspace 可清空禁用。",
+                title: "唤醒主窗口快捷键",
+                desc: "任意界面一键呼出或隐藏",
+                tip: "默认 Ctrl+Cmd+W。点击录制框按下组合键，按 Backspace 清空禁用。",
                 pal: pal
             ) {
                 VStack(alignment: .trailing, spacing: 4) {
@@ -385,7 +387,7 @@ struct SettingsDialogView: View {
 
             toggleRow(
                 title: "关闭窗口时最小化到菜单栏",
-                desc: "点击红灯按钮时不退出应用，保持后台热键可用",
+                desc: "点关闭按钮不退出，保留热键",
                 isOn: $draft.minimizeOnClose,
                 pal: pal
             )
@@ -394,8 +396,8 @@ struct SettingsDialogView: View {
 
             settingRow(
                 title: "运行日志级别",
-                desc: "默认静默不写入日志文件",
-                tip: "排查问题时可切换为 Info 或 Debug（日志保存在应用数据目录的 workspace_manager.log）。",
+                desc: "默认关闭，排查问题时再开启",
+                tip: "日志保存在应用数据目录的 workspace_manager.log。",
                 pal: pal
             ) {
                 Picker("运行日志级别", selection: $draft.logLevel) {
@@ -411,7 +413,7 @@ struct SettingsDialogView: View {
         settingsSection(title: "软件更新", pal: pal) {
             toggleRow(
                 title: "启动时自动检查更新",
-                desc: "自动检测 GitHub Releases 新版本",
+                desc: "打开应用时自动检测新版本",
                 isOn: Binding(
                     get: { state.updateController.autoCheckEnabled },
                     set: { state.updateController.autoCheckEnabled = $0 }
@@ -423,7 +425,7 @@ struct SettingsDialogView: View {
 
             settingRow(
                 title: "当前版本 v\(state.updateController.currentVersion)",
-                desc: "发现新版本时支持一键下载并覆盖重启",
+                desc: "检查并下载最新版本",
                 pal: pal
             ) {
                 Button("检查更新") {
@@ -442,12 +444,10 @@ struct SettingsDialogView: View {
         let aiConflict = HotkeyHelper.checkConflict(draft.aiQuickHotkey, otherHotkey: draft.globalHotkey)
         settingsSection(
             title: "供应商与凭据",
-            footer: draft.aiProvider == .grok
-                ? "Grok 密钥仅保存在登录钥匙串中，已有对话保持各自的供应商。"
-                : "Gemini 密钥仅保存在登录钥匙串中，已有对话保持各自的供应商。",
+            footer: "密钥仅存于本机钥匙串，切换默认服务不影响已有会话。",
             pal: pal
         ) {
-            settingRow(title: "默认供应商", desc: "新建对话与 Quick Chat 默认使用的接口", pal: pal) {
+            settingRow(title: "默认供应商", desc: "新会话和快捷浮窗默认使用", pal: pal) {
                 Picker("默认供应商", selection: $draft.aiProvider) {
                     ForEach(AIProvider.allCases, id: \.self) { provider in
                         Text(provider.displayName).tag(provider)
@@ -464,7 +464,7 @@ struct SettingsDialogView: View {
             rowDivider(pal: pal)
 
             if draft.aiProvider == .grok {
-                settingRow(title: "Grok 账号", desc: "使用 SuperGrok 或 X Premium 订阅", pal: pal) {
+                settingRow(title: "Grok 账号", desc: "使用订阅账号登录", pal: pal) {
                     VStack(alignment: .trailing, spacing: 6) {
                         if ai.grokSignedIn {
                             HStack(spacing: 8) {
@@ -475,14 +475,18 @@ struct SettingsDialogView: View {
                                 Button("退出登录") {
                                     let account = ai.grokAccountLabel.trimmingCharacters(in: .whitespacesAndNewlines)
                                     let who = account.isEmpty || account == "已登录" ? "当前 Grok 账号" : account
-                                    let alert = NSAlert()
-                                    alert.messageText = "退出 Grok 登录"
-                                    alert.informativeText = "确定退出 \(who) 吗？退出后对话会改用 API Key；没有 Key 时将无法继续使用 Grok。"
-                                    alert.alertStyle = .warning
-                                    alert.addButton(withTitle: "取消")
-                                    alert.addButton(withTitle: "退出登录")
-                                    guard alert.runModal() == .alertSecondButtonReturn else { return }
-                                    ai.signOutOfGrok()
+                                    AppAlertPresenter.confirm(
+                                        palette: pal,
+                                        tone: .destructive,
+                                        symbol: "rectangle.portrait.and.arrow.right",
+                                        title: "退出 Grok 登录",
+                                        message: "退出 \(who) 后，对话将改用 API Key；未配置 Key 时将无法继续使用 Grok。",
+                                        confirmTitle: "退出登录",
+                                        isDestructive: true,
+                                        onConfirm: {
+                                            ai.signOutOfGrok()
+                                        }
+                                    )
                                 }
                                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
                             }
@@ -505,7 +509,7 @@ struct SettingsDialogView: View {
 
                 rowDivider(pal: pal)
 
-                settingRow(title: "Grok API Key", desc: "无订阅登录时按量计费", pal: pal) {
+                settingRow(title: "Grok API Key", desc: "按量计费接口密钥（可选）", pal: pal) {
                     VStack(alignment: .trailing, spacing: 5) {
                         HStack(spacing: 6) {
                             SecureField("xai-...", text: $draft.aiGrokAPIKey)
@@ -565,7 +569,7 @@ struct SettingsDialogView: View {
                     }
                 }
             } else {
-                settingRow(title: "连接方式", desc: "ACP 复用本机订阅额度，不接触 Token", pal: pal) {
+                settingRow(title: "连接方式", desc: "ACP 复用本机 Google 订阅", pal: pal) {
                     Picker("连接方式", selection: $draft.aiGeminiConnectionMode) {
                         ForEach(GeminiConnectionMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
@@ -580,7 +584,7 @@ struct SettingsDialogView: View {
                     rowDivider(pal: pal)
 
                     let resolvedACP = ACPConfigParser.resolveExecutablePath(configured: draft.aiACPExecutablePath)
-                    settingRow(title: "ACP 名称", desc: "自定义代理显示名称", pal: pal) {
+                    settingRow(title: "ACP 名称", desc: "界面上显示的名称", pal: pal) {
                         TextField("Antigravity CLI (agy)", text: $draft.aiACPName)
                             .textFieldStyle(.plain)
                             .clearInputOnEscape($draft.aiACPName)
@@ -629,7 +633,7 @@ struct SettingsDialogView: View {
 
                     rowDivider(pal: pal)
 
-                    settingRow(title: "连接与登录", desc: "执行 ACP initialize 握手验证", pal: pal) {
+                    settingRow(title: "连接与登录", desc: "登录 Google 账号或测试连通性", pal: pal) {
                         VStack(alignment: .trailing, spacing: 5) {
                             HStack(spacing: 6) {
                                 Button("终端登录") {
@@ -667,7 +671,24 @@ struct SettingsDialogView: View {
                                         } catch {
                                             await MainActor.run {
                                                 draft.aiACPTesting = false
-                                                draft.aiACPTestStatus = "连接失败：\(error.localizedDescription)"
+                                                let kind = ACPErrorClassifier.classify(code: nil, message: error.localizedDescription)
+                                                if kind == .authRequired {
+                                                    draft.aiACPTestStatus = "尚未登录 Google 账号"
+                                                    let configuredPath = draft.aiACPExecutablePath
+                                                    AppAlertPresenter.confirm(
+                                                        palette: pal,
+                                                        tone: .info,
+                                                        symbol: "terminal.fill",
+                                                        title: "ACP 尚未登录",
+                                                        message: "是否打开终端执行 agy acp --login 完成 Google 账号登录？",
+                                                        confirmTitle: "打开终端登录",
+                                                        onConfirm: {
+                                                            ai.openACPTerminalLogin(configuredPath: configuredPath)
+                                                        }
+                                                    )
+                                                } else {
+                                                    draft.aiACPTestStatus = "连接失败：\(error.localizedDescription)"
+                                                }
                                             }
                                         }
                                     }
@@ -689,7 +710,7 @@ struct SettingsDialogView: View {
 
                     toggleRow(
                         title: "沙箱模式",
-                        desc: "默认附加 --sandbox 限制终端操作",
+                        desc: "限制命令行执行权限（推荐）",
                         isOn: $draft.aiACPSandboxEnabled,
                         pal: pal
                     )
@@ -703,8 +724,9 @@ struct SettingsDialogView: View {
                                 .foregroundStyle(Color(hex: pal.textSec))
                             TextEditor(text: $draft.aiACPArgumentsText)
                                 .font(.system(size: 11.5, design: .monospaced))
+                                .scrollContentBackground(.hidden)
                                 .frame(height: 64)
-                                .padding(4)
+                                .padding(6)
                                 .background(Color(hex: pal.bgElevated))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                                 .cornerRadius(6)
@@ -714,23 +736,27 @@ struct SettingsDialogView: View {
                                 .foregroundStyle(Color(hex: pal.textSec))
                             TextEditor(text: $draft.aiACPEnvironmentText)
                                 .font(.system(size: 11.5, design: .monospaced))
+                                .scrollContentBackground(.hidden)
                                 .frame(height: 56)
-                                .padding(4)
+                                .padding(6)
                                 .background(Color(hex: pal.bgElevated))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                                 .cornerRadius(6)
                         }
-                        .padding(.top, 6)
+                        .padding(.top, 8)
+                        .padding(.bottom, 2)
                     }
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color(hex: pal.text))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                 }
 
                 rowDivider(pal: pal)
 
                 settingRow(
                     title: draft.aiGeminiConnectionMode == .acp ? "Gemini API Key（备用）" : "Gemini API Key",
-                    desc: draft.aiGeminiConnectionMode == .acp ? "额度上限时仅经弹窗确认后重试" : "安全存储在系统登录钥匙串",
+                    desc: draft.aiGeminiConnectionMode == .acp ? "仅在订阅超额且经你确认后使用" : "按量计费接口密钥",
                     pal: pal
                 ) {
                     VStack(alignment: .trailing, spacing: 5) {
@@ -808,7 +834,7 @@ struct SettingsDialogView: View {
 
                 settingRow(
                     title: "API Base URL",
-                    desc: "官方地址或兼容网关",
+                    desc: "留空使用官方地址，可填兼容网关",
                     pal: pal
                 ) {
                     TextField(
@@ -831,7 +857,7 @@ struct SettingsDialogView: View {
 
                 toggleRow(
                     title: "自动生成追问建议",
-                    desc: "每次回复后提炼可点击编辑的下一步提问",
+                    desc: "回复后自动推荐下一步问题",
                     isOn: $draft.aiAutoFollowUp,
                     pal: pal
                 )
@@ -840,36 +866,92 @@ struct SettingsDialogView: View {
 
         settingsSection(
             title: "网络与超时",
-            footer: "以下配置对 Gemini 与 Grok 均生效。",
+            footer: "同时适用于 Gemini 与 Grok。",
             pal: pal
         ) {
+            let envProxy = UXDisplayHelpers.detectEnvironmentProxy()
             settingRow(
                 title: "专用代理",
-                desc: "HTTP / SOCKS5，留空跟随系统代理",
-                tip: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，也可直接填 127.0.0.1:7890。",
+                desc: "留空跟随系统代理，支持 HTTP / SOCKS5",
+                tip: "例如 http://127.0.0.1:7890；检测到的环境变量仅作提示，点击「填入」后保存才会生效。",
                 pal: pal
             ) {
-                TextField(
-                    "",
-                    text: $draft.aiProxyURL,
-                    prompt: Text(verbatim: "http://127.0.0.1:7890")
-                        .foregroundColor(Color(hex: pal.textMuted))
-                )
-                    .textFieldStyle(.plain)
-                    .clearInputOnEscape($draft.aiProxyURL)
-                    .font(.system(size: 12.5))
-                    .padding(.horizontal, 10)
-                    .frame(width: 304, height: 26)
-                    .background(Color(hex: pal.bgElevated))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                    .cornerRadius(6)
+                VStack(alignment: .trailing, spacing: 5) {
+                    HStack(spacing: 6) {
+                        TextField(
+                            "",
+                            text: $draft.aiProxyURL,
+                            prompt: Text(verbatim: envProxy?.value ?? "http://127.0.0.1:7890")
+                                .foregroundColor(Color(hex: pal.textMuted))
+                        )
+                        .textFieldStyle(.plain)
+                        .clearInputOnEscape($draft.aiProxyURL)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 26)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                        .cornerRadius(6)
+
+                        Button(draft.aiProxyTesting ? "测试中" : "测试") {
+                            let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                            draft.aiProxyTesting = true
+                            draft.aiProxyTestStatus = ""
+                            Task {
+                                do {
+                                    let res = try await GeminiClient.testProxyConnectivity(proxyURL: proxy)
+                                    await MainActor.run {
+                                        draft.aiProxyTesting = false
+                                        draft.aiProxyTestStatus = "可用（HTTP \(res.statusCode) · \(res.latencyMs) ms）"
+                                    }
+                                } catch {
+                                    await MainActor.run {
+                                        draft.aiProxyTesting = false
+                                        draft.aiProxyTestStatus = "不可用：\(error.localizedDescription)"
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                        .disabled(draft.aiProxyTesting)
+                        .help("访问 Google 测试是否可用")
+                    }
+                    .frame(width: 304)
+
+                    if draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let envProxy {
+                        HStack(spacing: 6) {
+                            Text("检测到 \(envProxy.key)（未启用）")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(hex: pal.textMuted))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("填入") {
+                                draft.aiProxyURL = envProxy.value
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(hex: pal.accentText))
+                        }
+                        .frame(width: 304, alignment: .trailing)
+                    }
+
+                    if !draft.aiProxyTestStatus.isEmpty {
+                        Text(draft.aiProxyTestStatus)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: draft.aiProxyTestStatus.hasPrefix("可用") ? (pal.isDark ? "#34D399" : "#059669") : pal.danger))
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 304, alignment: .trailing)
+                    }
+                }
             }
 
             rowDivider(pal: pal)
 
             settingRow(
                 title: "请求超时",
-                desc: "长回复或大文件分析建议 120–300 秒",
+                desc: "大文件分析建议 120–300 秒",
                 pal: pal
             ) {
                 HStack(spacing: 6) {
@@ -881,11 +963,11 @@ struct SettingsDialogView: View {
             }
         }
 
-        settingsSection(title: "Quick Chat 与提示词", pal: pal) {
+        settingsSection(title: "快捷浮窗与提示词", pal: pal) {
             settingRow(
-                title: "Quick Chat 热键",
-                desc: "随时呼出独立快速提问浮窗",
-                tip: "默认 Ctrl+Alt+Space，不弹出主窗口。按 Backspace 可清空禁用。",
+                title: "快捷提问浮窗热键",
+                desc: "不切回主窗口，随时提问",
+                tip: "默认 Ctrl+Alt+Space。按 Backspace 清空禁用。",
                 pal: pal
             ) {
                 VStack(alignment: .trailing, spacing: 4) {
@@ -906,7 +988,7 @@ struct SettingsDialogView: View {
 
             toggleRow(
                 title: "失焦时自动隐藏",
-                desc: "切到其他窗口时收起浮窗，类似 Spotlight",
+                desc: "点击其他应用时自动收起",
                 isOn: $draft.aiQuickHideOnBlur,
                 pal: pal
             )

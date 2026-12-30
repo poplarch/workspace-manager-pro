@@ -197,25 +197,31 @@ extension AppState {
         }
         let (ordered, counts) = repo.buildOrderedRestoreList(paths: source)
         guard !ordered.isEmpty else {
-            let alert = NSAlert()
-            alert.messageText = "提示"
-            alert.informativeText = "暂无可恢复的近期文档记录。"
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "确定")
-            alert.runModal()
+            AppAlertPresenter.info(
+                palette: palette,
+                tone: .info,
+                symbol: "clock.arrow.circlepath",
+                title: "暂无可恢复记录",
+                message: "最近历史中没有可恢复的近期文档记录。"
+            )
             return
         }
 
-        let confirm = NSAlert()
-        confirm.messageText = "恢复确认"
-        confirm.informativeText = "确定要按分类限流顺序恢复最近历史中的 \(ordered.count) 个文档吗？\n(DOC:\(counts["DOC"] ?? 0)  XLS:\(counts["XLS"] ?? 0)  PPT:\(counts["PPT"] ?? 0)  PDF:\(counts["PDF"] ?? 0)  其他:\(counts["OTHER"] ?? 0))"
-        confirm.alertStyle = .informational
-        confirm.addButton(withTitle: "恢复")
-        confirm.addButton(withTitle: "取消")
-        guard confirm.runModal() == .alertFirstButtonReturn else { return }
-
-        openPaths(ordered, skipBatchConfirm: true)
-        statusMessage = "已按序恢复 \(ordered.count) 个文件 (DOC:\(counts["DOC"] ?? 0) XLS:\(counts["XLS"] ?? 0) PPT:\(counts["PPT"] ?? 0) PDF:\(counts["PDF"] ?? 0))"
+        let summary = "DOC \(counts["DOC"] ?? 0)  ·  XLS \(counts["XLS"] ?? 0)  ·  PPT \(counts["PPT"] ?? 0)  ·  PDF \(counts["PDF"] ?? 0)  ·  其他 \(counts["OTHER"] ?? 0)"
+        AppAlertPresenter.confirm(
+            palette: palette,
+            tone: .info,
+            symbol: "arrow.counterclockwise",
+            title: "恢复最近会话",
+            message: "按分类限流顺序打开最近历史中的 \(ordered.count) 个文档。",
+            detail: summary,
+            confirmTitle: "开始恢复",
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                self.openPaths(ordered, skipBatchConfirm: true)
+                self.statusMessage = "已按序恢复 \(ordered.count) 个文件 (DOC:\(counts["DOC"] ?? 0) XLS:\(counts["XLS"] ?? 0) PPT:\(counts["PPT"] ?? 0) PDF:\(counts["PDF"] ?? 0))"
+            }
+        )
     }
 
     func restoreSelectedHistory() {
@@ -245,20 +251,28 @@ extension AppState {
             return
         }
         let destURL = repo.wsURL(clean)
-        if FileManager.default.fileExists(atPath: destURL.path) {
-            let alert = NSAlert()
-            alert.messageText = "覆盖工作区确认"
-            alert.informativeText = "工作区「\(clean)」已存在，确定要用当前选中的 \(targets.count) 项覆盖它吗？"
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "覆盖")
-            alert.addButton(withTitle: "取消")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let commitSave = { [weak self] in
+            guard let self else { return }
+            self.repo.saveFileList(url: destURL, paths: targets)
+            self.repo.prependWorkspaceOrder(clean)
+            self.refreshWorkspaceList()
+            self.selectWorkspace(clean)
+            self.activeTab = .workspaces
+            self.statusMessage = "已保存 \(targets.count) 项为新工作区 [\(clean)]"
         }
-        repo.saveFileList(url: destURL, paths: targets)
-        repo.prependWorkspaceOrder(clean)
-        refreshWorkspaceList()
-        selectWorkspace(clean)
-        activeTab = .workspaces
-        statusMessage = "已保存 \(targets.count) 项为新工作区 [\(clean)]"
+        if FileManager.default.fileExists(atPath: destURL.path) {
+            AppAlertPresenter.confirm(
+                palette: palette,
+                tone: .warning,
+                symbol: "folder.badge.questionmark",
+                title: "覆盖已有工作区",
+                message: "工作区「\(clean)」已存在，确定用当前 \(targets.count) 项覆盖它吗？",
+                confirmTitle: "覆盖工作区",
+                isDestructive: true,
+                onConfirm: commitSave
+            )
+            return
+        }
+        commitSave()
     }
 }

@@ -370,4 +370,40 @@ enum GeminiClient {
             return []
         }
     }
+
+    static func testProxyConnectivity(
+        proxyURL: String,
+        targetURLString: String = "https://www.google.com",
+        timeoutSeconds: Int = 10
+    ) async throws -> (statusCode: Int, latencyMs: Int) {
+        guard let url = URL(string: targetURLString) else {
+            throw NSError(domain: "ProxyTest", code: -1, userInfo: [NSLocalizedDescriptionKey: "测试地址无效"])
+        }
+        let clamped = max(5, min(30, timeoutSeconds))
+        let session = makeSession(proxyURL: proxyURL, timeoutSeconds: clamped)
+        defer { session.finishTasksAndInvalidate() }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: TimeInterval(clamped))
+        req.httpMethod = "HEAD"
+        let start = Date()
+        do {
+            let (_, response) = try await session.data(for: req)
+            let ms = Int((Date().timeIntervalSince(start) * 1000).rounded())
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...399).contains(code) else {
+                throw NSError(domain: "ProxyTest", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"])
+            }
+            return (code, max(1, ms))
+        } catch {
+            // Some proxies reject HEAD; retry once with GET before reporting failure.
+            var getReq = req
+            getReq.httpMethod = "GET"
+            let (_, response) = try await session.data(for: getReq)
+            let ms = Int((Date().timeIntervalSince(start) * 1000).rounded())
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...399).contains(code) else {
+                throw NSError(domain: "ProxyTest", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"])
+            }
+            return (code, max(1, ms))
+        }
+    }
 }

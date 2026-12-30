@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.2.10"
+public let APP_VERSION = "1.3.0"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,19 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.3.0",
+        date: "2026-12-30",
+        items: [
+            "弹窗系统全面重构：新增统一 `AppAlertPresenter`（语义色圆角徽标、实心红色危险按钮、可选明细卡片、`Esc/Return` 快捷键），彻底清除全部 18 处系统 `NSAlert`；并升级编辑备注、存为新工作区、重命名工作区/原文件及「最近删除」弹窗。",
+            "修复嵌套弹窗延迟与隐藏：`AlertHostPolicy` 自动追踪最顶层活跃 sheet，短弹窗（如单条「最近删除」或折叠态 Quick Chat）以置顶居中浮窗即时弹出，绝不排队阻塞在父窗口背后。",
+            "Antigravity 风格侧栏悬浮卡片：AI 会话与工作区侧栏均升级为右侧悬浮详情卡（冷启动 280ms、相邻滑行 40ms），内置弹出前坐标复检、100ms 轻量巡检与 `pendingId/activeId` 防竞态，杜绝失焦残留与滑行漏弹；全局 tooltip 延迟从 ~1200ms 提速至 350ms。",
+            "文件列表体验升级：支持双击任意表头分隔线像素级自适应列宽并放宽「最近活动 / 大小」上限；修复选中行悬停快捷操作图标白底白字不可见与横向切换按钮条消失，并将胶囊始终锚定在可视区右边缘内；「仅快捷方式 · N 个文件」改为与工作区标题同行基线对齐。",
+            "菜单、设置与帮助全面精简：统一全部右键菜单与顶部菜单栏文案及右侧真实快捷键，按首次使用视角重写设置项说明、帮助弹窗与全应用 hover/tooltip。",
+            "窗口生命周期与设置增强：修复首次启动及输入钥匙串密码后主窗口未显示问题，统一 `WindowGeometryPolicy` 窗口尺寸与位置持久化并支持双击顶栏最大化/还原；新增专用代理连通性测试（`https://www.google.com`）、只读环境变量代理提示及 ACP 未登录拉起终端登录。",
+            "发布级自动化回归门禁：在 `RegressionCoverageTests` 新增 `regression_alert_host_policy_and_nested_sheets`、`regression_hover_preview_policy`、`regression_table_column_autofit_policy` 及 `regression_ui_hygiene_and_contrast_gate`（含 WCAG 对比度、零 `NSAlert`、零 `@State`、菜单省略号规范与文档版本同步校验），全部 13 组测试套件通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.2.10",
         date: "2026-12-30",
@@ -396,6 +409,8 @@ public struct AppConfig: Equatable {
     public var lastWorkspace: String = ""
     public var winW: Int = 1180
     public var winH: Int = 740
+    public var winX: Int? = nil
+    public var winY: Int? = nil
     public var sidebarWidth: Int = 250
     public var pinnedWorkspaces: [String] = []
     public var workspaceOrder: [String] = []

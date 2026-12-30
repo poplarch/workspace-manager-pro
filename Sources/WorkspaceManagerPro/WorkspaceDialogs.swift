@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WorkspaceManagerCore
 
@@ -7,109 +8,108 @@ struct HelpDialogView: View {
 
     var body: some View {
         let pal = state.palette
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("快捷键与使用说明")
+        VStack(spacing: 0) {
+            // Header (matches SettingsDialogView / UpdateDialogView)
+            HStack(spacing: 12) {
+                Image(systemName: "questionmark.circle.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Color(hex: pal.textStrong))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color(hex: "#3B82F6"))
+                    .cornerRadius(9)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("快捷键与使用说明")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                    Text("按住 ⌘ 可查看界面快捷键角标")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                }
                 Spacer()
                 Text("v\(APP_VERSION)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(hex: pal.badgeText))
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(hex: pal.accentText))
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(Color(hex: pal.badgeBg))
-                    .cornerRadius(8)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: pal.accentTint))
+                    .cornerRadius(6)
             }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    helpGroup("1. 全局与窗口控制", [
-                        ("全局唤醒 / 隐藏主窗口", state.repo.config.globalHotkey),
-                        ("全局呼出 Quick Chat (AI 快速提问)", state.ai.config.quickChatHotkey),
-                        ("关闭网页预览；输入框先清空；再隐藏主窗口", "Esc"),
-                        ("打开设置选项", "⌘,"),
-                        ("查看使用帮助", "⌘?"),
-                        ("完全退出软件", "⌘Q")
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    helpGroup("全局与窗口", [
+                        ("唤醒 / 隐藏主窗口", state.repo.config.globalHotkey),
+                        ("呼出快捷提问浮窗", state.ai.config.quickChatHotkey),
+                        ("关闭浮层 / 清空 / 隐藏", "Esc"),
+                        ("双击顶栏空白处", "最大化 / 还原"),
+                        ("设置 / 帮助 / 退出", "⌘, · ⌘? · ⌘Q")
                     ], pal: pal)
 
-                    helpGroup("2. 导航与全键盘检索", [
-                        ("切换「工作区管理 / 最近历史 / AI 助手」", "⌃Tab / ⇧⌘1 / ⇧⌘2 / ⇧⌘3"),
-                        ("快速切换第 1~9 个工作区 / AI 会话（按住 ⌘ 显示角标）", "⌘1 ~ ⌘9"),
-                        ("新建工作区 / 新建 AI 对话", "⌘N"),
-                        ("全局搜索 AI 会话（支持 ↑/↓/悬停、Enter 定位、Esc 关闭）", "⌘K"),
-                        ("聚焦当前页搜索 / AI 会话正文查找（1/N 定位与高亮）", "⌘F"),
-                        ("在文件列表中直接打字即时过滤", "直接打字"),
-                        ("折叠 / 展开左侧栏（工作区 / AI 会话）", "⌘B"),
-                        ("快速聚焦文件列表（无选中时自动选首行）", "⌘L"),
-                        ("上下切换工作区 / AI 会话（AI 输入框可用 ⌥⌘↑/↓）", "↑ / ↓"),
-                        ("刷新当前列表 / 刷新 AI 模型", "⌘R")
+                    helpGroup("导航与检索", [
+                        ("切换工作区 / 历史 / AI", "⌃Tab / ⇧⌘1·2·3"),
+                        ("快速切换前 9 项", "⌘1 ~ ⌘9"),
+                        ("全局搜索 AI 会话", "⌘K"),
+                        ("页内搜索 / 正文查找", "⌘F"),
+                        ("新建 / 侧栏 / 聚焦列表", "⌘N · ⌘B · ⌘L")
                     ], pal: pal)
 
-                    helpGroup("3. 工作区与文件操作", [
-                        ("重命名当前工作区 / 单选磁盘原文件", "⌥↩"),
-                        ("添加文件或文件夹到工作区", "⌘O"),
-                        ("上移 / 下移选中文件顺序", "⌥↑ / ⌥↓"),
-                        ("跨工作区移动 / 复制文件（拖拽）", "拖放 / ⌥+拖放"),
-                        ("打开选中文件 / 启动工作区", "↩"),
-                        ("原生 Quick Look 快速预览", "Space"),
-                        ("在访达中定位选中文件", "⌘↩"),
-                        ("从工作区移除记录（不删原文件，⌘Z 撤销）", "⌫"),
-                        ("移到废纸篓（所有工作区同步移除，⌘Z 可还原）", "右键"),
-                        ("撤销调序或排序保存", "⌘Z"),
+                    helpGroup("工作区与文件", [
+                        ("打开选中 / 全部打开", "↩"),
+                        ("快速预览 / 在访达显示", "Space · ⌘↩"),
+                        ("复制文件 / 复制路径", "⌘C · ⇧⌘C"),
+                        ("添加文件 / 粘贴路径", "⌘O · ⌘V"),
+                        ("重命名（工作区 / 原文件）", "⌥↩"),
+                        ("移除记录（⌘Z 撤销）", "⌫"),
+                        ("拖动排序 / 跨区移入", "拖放 / ⌥+拖放"),
+                        ("自适应列宽", "双击列分隔线")
                     ], pal: pal)
 
-                    helpGroup("4. 会话恢复与剪贴板", [
-                        ("将当前选中或过滤文件保存为新工作区", "⌘S"),
-                        ("按分类限流恢复最近会话", "⇧⌘R"),
-                        ("全选当前列表", "⌘A"),
-                        ("复制选中文件对象 / 复制文件路径", "⌘C / ⌘⇧C"),
-                        ("粘贴路径或文件到当前工作区", "⌘V")
+                    helpGroup("最近历史语法", [
+                        ("拼音 / 首字母", "tjbg · tijian"),
+                        ("组合与排除", "空格=与 · |=或 · !排除"),
+                        ("按扩展名 / 路径", "ext:pdf · path:目录"),
+                        ("跨全部工作区", "all:关键词"),
+                        ("存为工作区 / 恢复上次", "⌘S · ⇧⌘R")
                     ], pal: pal)
 
-                    helpGroup("5. Everything 风格检索语法", [
-                        ("拼音 / 首字母", "直接输入全拼或首字母（如 tjbg / tijian）"),
-                        ("多条件组合", "空格 = 与，| = 或，! = 排除（如 pdf !2024）"),
-                        ("按扩展名筛选", "ext:pdf 或 ext:doc,wps"),
-                        ("按完整路径筛选", "path:目录名 或输入 /"),
-                        ("跨全部工作区检索", "all:关键词（或当前工作区 0 命中时一键查看）")
-                    ], pal: pal)
-
-                    helpGroup("6. AI 助手与富媒体渲染", [
-                        ("主窗口发送 / 换行", "↩ 发送 / ⇧↩ 或 ⌥↩ 换行"),
-                        ("Quick Chat 浮窗发送 / 关闭", "↩ 发送 / Esc 关闭"),
-                        ("添加图片或文件附件", "⌘V 粘贴 / 拖放至会话任意区域 / +工作区文件"),
-                        ("管理大量已选附件", "+工作区文件 → 已附加(N) / 清空或筛选移除"),
-                        ("长会话快捷导航与首尾直达", "左侧提问圆点轨道（悬停预览/按天折叠）· 右下角顶/底跳转"),
-                        ("AI 会话回收站与安全删除", "删除直接进「最近删除」（保留 7 天），支持 ⌘Z 立即撤销"),
-                        ("应用内自动更新", "菜单栏检查更新 → 发现新版本可一键下载覆盖安装"),
-                        ("切换 Gemini / Grok、模型与思考深度", "对话栏胶囊"),
-                        ("右侧网页预览（默认手机版，可切桌面版）", "点击链接"),
-                        ("在系统浏览器打开当前预览", "预览栏 Safari 图标"),
-                        ("跨供应商交接已有对话", "切换时选择附上摘要或直接切换"),
-                        ("猜你想问续问建议", "点击填入编辑（非默认时追加），⌘点击直接发送"),
-                        ("API Key 安全存储", "Gemini 与 Grok 密钥都在登录钥匙串；不写入会话或配置"),
-                        ("富媒体 Markdown", "KaTeX 公式、Mermaid 图表（支持放大窗口）、语法高亮、Callout、脚注与视频浮窗")
+                    helpGroup("AI 助手", [
+                        ("发送 / 换行", "↩ · ⇧↩"),
+                        ("粘贴截图或拖放文件", "⌘V / 拖放"),
+                        ("悬停侧栏会话", "查看详情卡片"),
+                        ("提问圆点导航", "左侧悬停预览"),
+                        ("误删会话恢复", "最近删除 / ⌘Z")
                     ], pal: pal)
                 }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 20)
             }
 
-            HStack {
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1)
+
+            HStack(spacing: 10) {
                 Button("查看更新日志") {
                     dismiss()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         state.showChangelogSheet = true
                     }
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 13))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Spacer()
                 Button("关闭") { dismiss() }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Color(hex: pal.bgCard))
         }
-        .padding(18)
-        .frame(width: 560, height: 460)
-        .background(Color(hex: pal.bgWin))
+        .frame(width: 600, height: 540)
+        .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
         .preferredColorScheme(pal.isDark ? .dark : .light)
     }
 
@@ -117,26 +117,39 @@ struct HelpDialogView: View {
     private func helpGroup(_ title: String, _ rows: [(String, String)], pal: ThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color(hex: pal.textStrong))
-            VStack(spacing: 4) {
-                ForEach(rows, id: \.0) { r in
-                    HStack {
-                        Text(r.0)
-                            .font(.system(size: 12.5))
-                            .foregroundColor(Color(hex: pal.text))
-                        Spacer()
-                        Text(r.1)
-                            .font(.system(size: 12, weight: .medium).monospaced())
-                            .foregroundColor(Color(hex: pal.textSec))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(hex: pal.textSec))
+                .padding(.leading, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+                    if idx > 0 {
+                        Rectangle()
+                            .fill(Color(hex: pal.divider))
+                            .frame(height: 1)
+                            .padding(.leading, 14)
                     }
-                    .padding(.vertical, 3)
+                    HStack(spacing: 12) {
+                        Text(row.0)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color(hex: pal.textStrong))
+                        Spacer(minLength: 12)
+                        Text(row.1)
+                            .font(.system(size: 11.5, weight: .medium).monospaced())
+                            .foregroundStyle(Color(hex: pal.textSec))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Color(hex: pal.bgWin))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                            .cornerRadius(5)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
                 }
             }
-            .padding(12)
             .background(Color(hex: pal.bgCard))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.borderLight), lineWidth: 1))
-            .cornerRadius(8)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+            .cornerRadius(10)
         }
     }
 }
@@ -147,48 +160,136 @@ struct ChangelogDialogView: View {
 
     var body: some View {
         let pal = state.palette
-        VStack(alignment: .leading, spacing: 12) {
-            Text("更新日志")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(Color(hex: pal.textStrong))
+        VStack(spacing: 0) {
+            // Header (matches SettingsDialogView / UpdateDialogView)
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles.rectangle.stack.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color(hex: "#8B5CF6"))
+                    .cornerRadius(9)
 
-            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("更新日志")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                    Text("工作区管理器 Pro · 当前版本 v\(APP_VERSION)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(CHANGELOG_ENTRIES) { entry in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                    ForEach(Array(CHANGELOG_ENTRIES.enumerated()), id: \.element.id) { idx, entry in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
                                 Text("v\(entry.version)")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color(hex: pal.accentText))
+                                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(Color(hex: pal.textStrong))
+                                if idx == 0 {
+                                    Text("当前")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(Color(hex: pal.isDark ? "#34D399" : "#059669"))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color(hex: pal.isDark ? "#064E3B" : "#ECFDF5"))
+                                        .cornerRadius(4)
+                                }
+                                Spacer()
                                 Text(entry.date)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Color(hex: pal.textSec))
+                                    .font(.system(size: 11.5).monospacedDigit())
+                                    .foregroundStyle(Color(hex: pal.textMuted))
                             }
-                            ForEach(entry.items, id: \.self) { item in
-                                Text("• \(item)")
-                                    .font(.system(size: 12.5))
-                                    .foregroundColor(Color(hex: pal.text))
+
+                            Rectangle()
+                                .fill(Color(hex: pal.divider))
+                                .frame(height: 1)
+
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(entry.items, id: \.self) { item in
+                                    changelogItemRow(item, pal: pal)
+                                }
                             }
                         }
-                        .padding(12)
+                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color(hex: pal.bgCard))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.borderLight), lineWidth: 1))
-                        .cornerRadius(8)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                        .cornerRadius(10)
                     }
                 }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 20)
             }
 
-            HStack {
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1)
+
+            HStack(spacing: 10) {
+                Button("前往 Releases") {
+                    NSWorkspace.shared.open(GitHubReleaseParser.releasesPageURL)
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Spacer()
                 Button("关闭") { dismiss() }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Color(hex: pal.bgCard))
+        }
+        .frame(width: 620, height: 540)
+        .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
+        .preferredColorScheme(pal.isDark ? .dark : .light)
+    }
+
+    @ViewBuilder
+    private func changelogItemRow(_ raw: String, pal: ThemePalette) -> some View {
+        let parts = UXDisplayHelpers.splitChangelogLead(raw)
+        HStack(alignment: .top, spacing: 7) {
+            Circle()
+                .fill(Color(hex: pal.accent).opacity(0.65))
+                .frame(width: 4.5, height: 4.5)
+                .padding(.top, 6.5)
+
+            Text(formattedChangelogText(lead: parts.lead, body: parts.body, pal: pal))
+                .font(.system(size: 12.5))
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func formattedChangelogText(lead: String?, body: String, pal: ThemePalette) -> AttributedString {
+        var result = AttributedString()
+        if let lead {
+            var leadAttr = AttributedString("\(lead)：")
+            leadAttr.font = .system(size: 12.5, weight: .semibold)
+            leadAttr.foregroundColor = Color(hex: pal.textStrong)
+            result.append(leadAttr)
+        }
+        for seg in UXDisplayHelpers.parseInlineCodeSegments(body) {
+            switch seg {
+            case .plain(let s):
+                var attr = AttributedString(s)
+                attr.font = .system(size: 12.5)
+                attr.foregroundColor = Color(hex: pal.text)
+                result.append(attr)
+            case .code(let c):
+                var attr = AttributedString(c)
+                attr.font = .system(size: 11.5, design: .monospaced)
+                attr.foregroundColor = Color(hex: pal.isDark ? "#CBD5E1" : "#475467")
+                attr.backgroundColor = Color(hex: pal.text).opacity(pal.isDark ? 0.12 : 0.055)
+                result.append(attr)
             }
         }
-        .padding(18)
-        .frame(width: 600, height: 460)
-        .background(Color(hex: pal.bgWin))
-        .preferredColorScheme(pal.isDark ? .dark : .light)
+        return result
     }
 }
 
@@ -204,36 +305,38 @@ struct NoteEditorDialogView: View {
     var body: some View {
         let pal = state.palette
         let targets = state.noteEditorTargetPaths ?? []
-        VStack(alignment: .leading, spacing: 12) {
-            Text(targets.count > 1 ? "批量编辑备注（已选 \(targets.count) 项）" : "编辑文件备注")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(Color(hex: pal.textStrong))
-
-            Text("留空保存即可清除备注；支持通过文件名过滤框按拼音或关键字检索。")
-                .font(.system(size: 12))
-                .foregroundColor(Color(hex: pal.textSec))
+        VStack(spacing: 0) {
+            dialogHeader(
+                symbol: "note.text",
+                badgeHex: "#F59E0B",
+                title: targets.count > 1 ? "批量编辑备注（\(targets.count) 项）" : "编辑文件备注",
+                subtitle: "留空保存可清除备注，支持拼音和关键词检索",
+                pal: pal
+            )
 
             TextField("例如：已读、已完成、待归档...", text: $draft.text)
                 .textFieldStyle(.plain)
                 .clearInputOnEscape($draft.text)
                 .font(.system(size: 13))
-                .padding(.horizontal, 10)
-                .frame(height: 34)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
                 .background(Color(hex: pal.bgCard))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.border), lineWidth: 1))
+                .cornerRadius(8)
                 .onSubmit { save() }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 18)
 
-            HStack {
-                Spacer()
+            dialogFooter(pal: pal) {
                 Button("取消") { dismiss() }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+                    .keyboardShortcut(.cancelAction)
                 Button("保存") { save() }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
             }
         }
-        .padding(18)
-        .frame(width: 420)
-        .background(Color(hex: pal.bgWin))
+        .frame(width: 440)
+        .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
         .preferredColorScheme(pal.isDark ? .dark : .light)
         .onAppear {
             draft.text = state.noteEditorInitialText
@@ -261,60 +364,60 @@ struct SaveHistoryWorkspaceDialogView: View {
         if state.activeTab == .history {
             let selCount = state.filteredHistoryEntries.filter { state.selectedHistoryPaths.contains($0.path) }.count
             if selCount > 0 {
-                return "来源：最近历史中选中的 \(selCount) 项文件"
+                return "来自最近历史选中的 \(selCount) 项文件"
             }
             if !state.histFilterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "来源：最近历史过滤出的 \(state.filteredHistoryEntries.count) 项文件"
+                return "来自最近历史筛选出的 \(state.filteredHistoryEntries.count) 项文件"
             }
-            return "来源：当前最近历史全部 \(state.filteredHistoryEntries.count) 项文件"
+            return "来自最近历史全部 \(state.filteredHistoryEntries.count) 项文件"
         } else {
             let wsName = state.selectedWorkspaceName.isEmpty ? "当前工作区" : state.selectedWorkspaceName
             let selCount = state.filteredWsEntries.filter { state.selectedWsPaths.contains($0.path) }.count
             if selCount > 0 {
-                return "来源：工作区「\(wsName)」中选中的 \(selCount) 项文件"
+                return "来自「\(wsName)」选中的 \(selCount) 项文件"
             }
             if !state.wsFilterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "来源：工作区「\(wsName)」过滤出的 \(state.filteredWsEntries.count) 项文件"
+                return "来自「\(wsName)」筛选出的 \(state.filteredWsEntries.count) 项文件"
             }
-            return "来源：工作区「\(wsName)」的全部 \(state.filteredWsEntries.count) 项文件"
+            return "来自「\(wsName)」全部 \(state.filteredWsEntries.count) 项文件"
         }
     }
 
     var body: some View {
         let pal = state.palette
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(state.activeTab == .history ? "保存为新工作区" : "另存为新工作区")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color(hex: pal.textStrong))
-
-                Text(sourceSummary)
-                    .font(.system(size: 12))
-                    .foregroundColor(Color(hex: pal.textSec))
-            }
+        VStack(spacing: 0) {
+            dialogHeader(
+                symbol: "folder.badge.plus",
+                badgeHex: "#3B82F6",
+                title: state.activeTab == .history ? "存为新工作区" : "另存为新工作区",
+                subtitle: sourceSummary,
+                pal: pal
+            )
 
             TextField("输入新工作区名称...", text: $draft.name)
                 .textFieldStyle(.plain)
                 .clearInputOnEscape($draft.name)
                 .font(.system(size: 13))
-                .padding(.horizontal, 10)
-                .frame(height: 34)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
                 .background(Color(hex: pal.bgCard))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.border), lineWidth: 1))
+                .cornerRadius(8)
                 .onSubmit { save() }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 18)
 
-            HStack {
-                Spacer()
+            dialogFooter(pal: pal) {
                 Button("取消") { dismiss() }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+                    .keyboardShortcut(.cancelAction)
                 Button("保存") { save() }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                     .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(18)
-        .frame(width: 400)
-        .background(Color(hex: pal.bgWin))
+        .frame(width: 420)
+        .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
         .preferredColorScheme(pal.isDark ? .dark : .light)
         .onAppear {
             if state.activeTab == .history {
@@ -354,33 +457,39 @@ struct RenameWorkspaceDialogView: View {
     var body: some View {
         let pal = state.palette
         let target = state.renameWorkspaceTarget ?? ""
-        VStack(alignment: .leading, spacing: 12) {
-            Text("重命名工作区")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(Color(hex: pal.textStrong))
+        VStack(spacing: 0) {
+            dialogHeader(
+                symbol: "pencil",
+                badgeHex: "#0EA5E9",
+                title: "重命名工作区",
+                subtitle: target.isEmpty ? "输入新的工作区名称" : "当前名称：\(target)",
+                pal: pal
+            )
 
             TextField("输入新工作区名称...", text: $draft.name)
                 .textFieldStyle(.plain)
                 .clearInputOnEscape($draft.name)
                 .font(.system(size: 13))
-                .padding(.horizontal, 10)
-                .frame(height: 34)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
                 .background(Color(hex: pal.bgCard))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                .cornerRadius(6)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.border), lineWidth: 1))
+                .cornerRadius(8)
                 .onSubmit { save(target: target) }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 18)
 
-            HStack {
-                Spacer()
+            dialogFooter(pal: pal) {
                 Button("取消") { dismiss() }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+                    .keyboardShortcut(.cancelAction)
                 Button("确认") { save(target: target) }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+                    .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(18)
-        .frame(width: 380)
-        .background(Color(hex: pal.bgWin))
+        .frame(width: 400)
+        .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
         .preferredColorScheme(pal.isDark ? .dark : .light)
         .onAppear {
             draft.name = target
@@ -406,43 +515,56 @@ struct RenameDiskFileDialogView: View {
         let targetPath = state.renameDiskFileTarget ?? ""
         let oldName = (targetPath as NSString).lastPathComponent
         let parentDir = (targetPath as NSString).deletingLastPathComponent
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("重命名磁盘原文件")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color(hex: pal.textStrong))
+        VStack(spacing: 0) {
+            dialogHeader(
+                symbol: "doc.badge.gearshape.fill",
+                badgeHex: "#64748B",
+                title: "重命名磁盘原文件",
+                subtitle: "将同步更新所有引用此文件的工作区",
+                pal: pal
+            )
 
-                Text("将同步更新所有引用此文件的工作区；所在目录：\(parentDir)")
-                    .font(.system(size: 12))
-                    .foregroundColor(Color(hex: pal.textSec))
-                    .lineLimit(2)
-                    .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("输入新文件名...", text: $draft.name)
+                    .focused($fieldFocused)
+                    .textFieldStyle(.plain)
+                    .clearInputOnEscape($draft.name)
+                    .font(.system(size: 13))
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .background(Color(hex: pal.bgCard))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.border), lineWidth: 1))
+                    .cornerRadius(8)
+                    .onSubmit { save(oldPath: targetPath) }
+
+                if !parentDir.isEmpty {
+                    Text(parentDir)
+                        .font(.system(size: 11).monospaced())
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(hex: pal.bgCard))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                        .cornerRadius(6)
+                }
             }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 18)
 
-            TextField("输入新文件名...", text: $draft.name)
-                .focused($fieldFocused)
-                .textFieldStyle(.plain)
-                .clearInputOnEscape($draft.name)
-                .font(.system(size: 13))
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .background(Color(hex: pal.bgCard))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                .cornerRadius(6)
-                .onSubmit { save(oldPath: targetPath) }
-
-            HStack {
-                Spacer()
+            dialogFooter(pal: pal) {
                 Button("取消") { dismiss() }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+                    .keyboardShortcut(.cancelAction)
                 Button("确认重命名") { save(oldPath: targetPath) }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 13))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                     .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.name.trimmingCharacters(in: .whitespacesAndNewlines) == oldName)
             }
         }
-        .padding(18)
-        .frame(width: 420)
-        .background(Color(hex: pal.bgWin))
+        .frame(width: 440)
+        .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
         .preferredColorScheme(pal.isDark ? .dark : .light)
         .onAppear {
             draft.name = oldName
@@ -457,6 +579,58 @@ struct RenameDiskFileDialogView: View {
             state.renameDiskFile(oldPath: oldPath, newFileName: draft.name)
         }
         dismiss()
+    }
+}
+
+@ViewBuilder
+private func dialogHeader(
+    symbol: String,
+    badgeHex: String,
+    title: String,
+    subtitle: String,
+    pal: ThemePalette
+) -> some View {
+    HStack(spacing: 12) {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: 36, height: 36)
+            .background(Color(hex: badgeHex))
+            .cornerRadius(9)
+
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(hex: pal.textStrong))
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: pal.textSec))
+                .lineLimit(2)
+        }
+        Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 22)
+    .padding(.top, 20)
+    .padding(.bottom, 14)
+}
+
+@ViewBuilder
+private func dialogFooter<Content: View>(
+    pal: ThemePalette,
+    @ViewBuilder content: () -> Content
+) -> some View {
+    VStack(spacing: 0) {
+        Rectangle()
+            .fill(Color(hex: pal.divider))
+            .frame(height: 1)
+
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            content()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(Color(hex: pal.bgCard))
     }
 }
 

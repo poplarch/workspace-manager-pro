@@ -280,29 +280,33 @@ extension AppState {
         case .unchanged:
             return
         case .invalidName:
-            let alert = NSAlert()
-            alert.messageText = "文件名无效"
-            alert.informativeText = "文件名不能包含斜杠（/ 或 \\）。"
-            alert.alertStyle = .warning
-            alert.runModal()
+            AppAlertPresenter.info(
+                palette: palette,
+                tone: .warning,
+                title: "文件名无效",
+                message: "文件名不能包含斜杠（/ 或 \\）。"
+            )
         case .missingSource:
-            let alert = NSAlert()
-            alert.messageText = "原文件不存在"
-            alert.informativeText = "磁盘上的原文件已不存在或已被移动，无法重命名。"
-            alert.alertStyle = .warning
-            alert.runModal()
+            AppAlertPresenter.info(
+                palette: palette,
+                tone: .warning,
+                title: "原文件不存在",
+                message: "磁盘上的原文件已不存在或已被移动，无法重命名。"
+            )
         case .destinationExists:
-            let alert = NSAlert()
-            alert.messageText = "重命名失败"
-            alert.informativeText = "同目录下已存在同名文件「\(cleanName)」。"
-            alert.alertStyle = .warning
-            alert.runModal()
+            AppAlertPresenter.info(
+                palette: palette,
+                tone: .warning,
+                title: "重命名失败",
+                message: "同目录下已存在同名文件「\(cleanName)」。"
+            )
         case .failed(let message):
-            let alert = NSAlert()
-            alert.messageText = "重命名失败"
-            alert.informativeText = message
-            alert.alertStyle = .warning
-            alert.runModal()
+            AppAlertPresenter.info(
+                palette: palette,
+                tone: .warning,
+                title: "重命名失败",
+                message: message
+            )
         case .renamed(let newPath):
             for workspace in repo.listWorkspaces() {
                 wsEntriesCache.removeValue(forKey: workspace.name)
@@ -316,14 +320,23 @@ extension AppState {
 
     func deleteWorkspace(_ name: String) {
         let count = repo.loadFileList(url: repo.wsURL(name)).count
-        let alert = NSAlert()
-        alert.messageText = "删除工作区确认"
-        alert.informativeText = "确定要删除工作区「\(name)」吗？\n仅移除工作区列表记录（共 \(count) 项），不会删除磁盘上的原文件。"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        AppAlertPresenter.confirm(
+            palette: palette,
+            tone: .destructive,
+            symbol: "folder.badge.minus",
+            title: "删除工作区",
+            message: "确定要删除工作区「\(name)」吗？仅移除列表记录，不会删除磁盘上的原文件。",
+            detail: "包含 \(count) 项文件快捷方式",
+            confirmTitle: "删除工作区",
+            isDestructive: true,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                self.performDeleteWorkspace(name)
+            }
+        )
+    }
 
+    private func performDeleteWorkspace(_ name: String) {
         let wasPinned = repo.isPinned(name)
         let url = repo.wsURL(name)
         try? FileManager.default.removeItem(at: url)

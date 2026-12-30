@@ -482,44 +482,79 @@ struct UpdateDialogView: View {
 
     var body: some View {
         let pal = state.palette
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundColor(Color(hex: pal.accent))
+        VStack(spacing: 0) {
+            // Header (matches macOS System Settings style in SettingsDialogView)
+            HStack(spacing: 12) {
+                let badge = headerBadgeMeta
+                Image(systemName: badge.icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color(hex: badge.tint))
+                    .cornerRadius(9)
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(headerTitle)
-                        .font(.system(size: state.fontSize + 2, weight: .semibold))
-                        .foregroundColor(Color(hex: pal.textStrong))
-                    Text("当前版本 v\(updater.currentVersion) · 安装目标：\(updater.targetInstallURL.path)")
-                        .font(.system(size: max(11, state.fontSize - 2.5)))
-                        .foregroundColor(Color(hex: pal.textSec))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.textStrong))
+                    Text(headerSubtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: pal.textSec))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer()
             }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
 
-            Divider().background(Color(hex: pal.divider))
+            // Detail Content (grouped cards)
+            VStack(alignment: .leading, spacing: 14) {
+                contentArea(pal: pal)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            contentArea(pal: pal)
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1)
 
-            Divider().background(Color(hex: pal.divider))
-
+            // Footer action bar (identical spacing & button height to SettingsDialogView)
             footerActions(pal: pal)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(Color(hex: pal.bgCard))
         }
-        .padding(18)
         .frame(width: 560)
-        .background(Color(hex: pal.bgWin))
+        .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
         .preferredColorScheme(pal.isDark ? .dark : .light)
+    }
+
+    private var headerBadgeMeta: (icon: String, tint: String) {
+        switch updater.state {
+        case .checking, .idle:
+            return ("arrow.down.app.fill", "#3B82F6")
+        case .upToDate:
+            return ("checkmark.seal.fill", "#10B981")
+        case .available:
+            return ("sparkles", "#3B82F6")
+        case .downloading:
+            return ("arrow.down.circle.fill", "#0EA5E9")
+        case .installing:
+            return ("shippingbox.fill", "#8B5CF6")
+        case .error:
+            return ("exclamationmark.triangle.fill", "#EF4444")
+        }
     }
 
     private var headerTitle: String {
         switch updater.state {
         case .checking:
-            return "正在检查新版本..."
+            return "正在检查更新"
         case .upToDate:
-            return "当前已是最新版本"
+            return "已是最新版本"
         case .available(let rel):
             return "发现新版本 \(rel.tagName)"
         case .downloading(_, _, _, let rel):
@@ -533,86 +568,203 @@ struct UpdateDialogView: View {
         }
     }
 
+    private var headerSubtitle: String {
+        switch updater.state {
+        case .available(let rel):
+            return "工作区管理器 Pro · v\(updater.currentVersion) → \(rel.tagName)"
+        default:
+            return "工作区管理器 Pro · 当前版本 v\(updater.currentVersion)"
+        }
+    }
+
+    @ViewBuilder
+    private func updateCard<Content: View>(
+        title: String? = nil,
+        pal: ThemePalette,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(hex: pal.textSec))
+                    .padding(.leading, 4)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(hex: pal.bgCard))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+            .cornerRadius(10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func cardDivider(pal: ThemePalette) -> some View {
+        Rectangle()
+            .fill(Color(hex: pal.divider))
+            .frame(height: 1)
+            .padding(.leading, 14)
+    }
+
+    @ViewBuilder
+    private func infoRow<Trailing: View>(
+        title: String,
+        desc: String? = nil,
+        pal: ThemePalette,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(hex: pal.textStrong))
+                if let desc, !desc.isEmpty {
+                    Text(desc)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            trailing()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    @ViewBuilder
+    private func installLocationRow(pal: ThemePalette) -> some View {
+        infoRow(title: "安装位置", pal: pal) {
+            Text(updater.targetInstallURL.path)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: pal.textSec))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(updater.targetInstallURL.path)
+        }
+    }
+
     @ViewBuilder
     private func contentArea(pal: ThemePalette) -> some View {
         switch updater.state {
         case .idle, .checking:
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("正在连接 GitHub Releases 获取最新版本信息...")
-                    .font(.system(size: state.fontSize - 0.5))
-                    .foregroundColor(Color(hex: pal.textSec))
+            updateCard(pal: pal) {
+                infoRow(title: "检查状态", desc: "正在连接 GitHub Releases 获取最新发布信息", pal: pal) {
+                    ProgressView().controlSize(.small)
+                }
+                cardDivider(pal: pal)
+                infoRow(title: "当前版本", pal: pal) {
+                    Text("v\(updater.currentVersion)")
+                        .font(.system(size: 12.5).monospacedDigit())
+                        .foregroundStyle(Color(hex: pal.textSec))
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .center)
 
         case .upToDate(let checkedAt):
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 18))
-                        .foregroundColor(Color(hex: pal.accent))
-                    Text("工作区管理器 Pro v\(updater.currentVersion) 已是 GitHub Releases 最新版本。")
-                        .font(.system(size: state.fontSize, weight: .medium))
-                        .foregroundColor(Color(hex: pal.textStrong))
+            updateCard(pal: pal) {
+                infoRow(
+                    title: "版本状态",
+                    desc: "检查时间：\(Self.timeFormatter.string(from: checkedAt))",
+                    pal: pal
+                ) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                        Text("已是最新")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(Color(hex: pal.isDark ? "#34D399" : "#059669"))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: pal.isDark ? "#064E3B" : "#ECFDF5"))
+                    .cornerRadius(6)
                 }
-                Text("检查时间：\(Self.timeFormatter.string(from: checkedAt))")
-                    .font(.system(size: max(11, state.fontSize - 2)))
-                    .foregroundColor(Color(hex: pal.textMuted))
+                cardDivider(pal: pal)
+                infoRow(title: "当前版本", pal: pal) {
+                    Text("v\(updater.currentVersion)")
+                        .font(.system(size: 12.5).monospacedDigit())
+                        .foregroundStyle(Color(hex: pal.textSec))
+                }
+                cardDivider(pal: pal)
+                installLocationRow(pal: pal)
             }
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
 
         case .available(let rel):
             releaseDetailsView(rel: rel, pal: pal)
 
         case .downloading(let progress, let received, let total, let rel):
-            VStack(alignment: .leading, spacing: 10) {
-                Text("正在下载 \(rel.dmgAssetName ?? rel.tagName)...")
-                    .font(.system(size: state.fontSize, weight: .medium))
-                    .foregroundColor(Color(hex: pal.textStrong))
-                if total > 0 {
-                    ProgressView(value: progress)
-                        .progressViewStyle(.linear)
-                    HStack {
-                        Text("\(formatFileSize(received)) / \(formatFileSize(total))")
+            updateCard(pal: pal) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(rel.dmgAssetName ?? rel.tagName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color(hex: pal.textStrong))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Spacer()
-                        Text("\(Int((progress * 100).rounded()))%")
+                        if total > 0 {
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Color(hex: pal.accentText))
+                        }
                     }
-                    .font(.system(size: max(11, state.fontSize - 2)).monospacedDigit())
-                    .foregroundColor(Color(hex: pal.textSec))
-                } else {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                    Text("已下载 \(formatFileSize(received))")
-                        .font(.system(size: max(11, state.fontSize - 2)).monospacedDigit())
-                        .foregroundColor(Color(hex: pal.textSec))
+
+                    if total > 0 {
+                        ProgressView(value: progress)
+                            .progressViewStyle(.linear)
+                        HStack {
+                            Text("正在下载安装包")
+                            Spacer()
+                            Text("\(formatFileSize(received)) / \(formatFileSize(total))")
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                    } else {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                        Text("已下载 \(formatFileSize(received))")
+                            .font(.system(size: 11.5).monospacedDigit())
+                            .foregroundStyle(Color(hex: pal.textSec))
+                    }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                cardDivider(pal: pal)
+                installLocationRow(pal: pal)
             }
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
 
         case .installing(let stage, _):
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text(stage)
-                    .font(.system(size: state.fontSize, weight: .medium))
-                    .foregroundColor(Color(hex: pal.textStrong))
+            updateCard(pal: pal) {
+                infoRow(title: stage, desc: "安装完成后将自动重启应用", pal: pal) {
+                    ProgressView().controlSize(.small)
+                }
+                cardDivider(pal: pal)
+                installLocationRow(pal: pal)
             }
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
 
         case .error(let msg, let rel):
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 9) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(Color(hex: pal.danger))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(hex: pal.danger))
+                        .padding(.top, 1)
                     Text(msg)
-                        .font(.system(size: max(12, state.fontSize - 1)))
-                        .foregroundColor(Color(hex: pal.danger))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(hex: pal.danger))
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(hex: pal.dangerBg))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.dangerBorder), lineWidth: 1))
-                .cornerRadius(8)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.dangerBorder), lineWidth: 1))
+                .cornerRadius(10)
 
                 if let rel {
                     releaseDetailsView(rel: rel, pal: pal)
@@ -623,104 +775,118 @@ struct UpdateDialogView: View {
 
     @ViewBuilder
     private func releaseDetailsView(rel: AppReleaseInfo, pal: ThemePalette) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(rel.title)
-                    .font(.system(size: state.fontSize, weight: .semibold))
-                    .foregroundColor(Color(hex: pal.textStrong))
-                if let size = rel.dmgSizeBytes, size > 0 {
-                    Text(formatFileSize(size))
-                        .font(.system(size: max(11, state.fontSize - 2.5)))
-                        .foregroundColor(Color(hex: pal.textSec))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(hex: pal.bgCard))
-                        .cornerRadius(4)
+        VStack(alignment: .leading, spacing: 14) {
+            updateCard(pal: pal) {
+                infoRow(title: rel.title, desc: "发布自 GitHub Releases", pal: pal) {
+                    HStack(spacing: 6) {
+                        if let size = rel.dmgSizeBytes, size > 0 {
+                            Text(formatFileSize(size))
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(Color(hex: pal.textSec))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color(hex: pal.bgWin))
+                                .cornerRadius(5)
+                        }
+                        Text(rel.tagName)
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color(hex: pal.accentText))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Color(hex: pal.accentTint))
+                            .cornerRadius(5)
+                    }
                 }
-                Spacer()
+                cardDivider(pal: pal)
+                installLocationRow(pal: pal)
             }
 
-            ScrollView(.vertical, showsIndicators: true) {
-                let notes = rel.releaseNotes.isEmpty ? "暂无更新说明，点击「在 GitHub 查看」了解详情。" : rel.releaseNotes
-                MarkdownTextView(
-                    text: notes,
-                    palette: pal,
-                    fontSize: max(12, state.fontSize - 1)
-                )
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            updateCard(title: "更新内容", pal: pal) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    let notes = rel.releaseNotes.isEmpty ? "暂无更新说明，点击「在 GitHub 查看」了解详情。" : rel.releaseNotes
+                    MarkdownTextView(
+                        text: notes,
+                        palette: pal,
+                        fontSize: max(12.5, state.fontSize - 2)
+                    )
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 220)
             }
-            .frame(height: 220)
-            .background(Color(hex: pal.bgCard))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.borderLight), lineWidth: 1))
-            .cornerRadius(8)
         }
     }
 
     @ViewBuilder
     private func footerActions(pal: ThemePalette) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             switch updater.state {
             case .available(let rel):
                 Button("跳过此版本") {
                     updater.skipVersion(rel.version)
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
 
                 Button("在 GitHub 查看") {
                     NSWorkspace.shared.open(rel.htmlURL)
                     dismiss()
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
 
                 Spacer()
 
                 Button("稍后提醒") {
                     dismiss()
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
 
-                Button("立即下载并覆盖安装") {
+                Button("下载并安装") {
                     updater.startDownloadAndInstall()
                 }
-                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
 
             case .downloading:
+                Text("工作区管理器 Pro · v\(updater.currentVersion)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(hex: pal.textMuted))
                 Spacer()
                 Button("取消下载") {
                     updater.cancelDownload()
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
 
             case .installing:
+                Text("工作区管理器 Pro · v\(updater.currentVersion)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(hex: pal.textMuted))
                 Spacer()
-                Text("安装完成后将自动重启应用")
-                    .font(.system(size: max(11.5, state.fontSize - 2)))
-                    .foregroundColor(Color(hex: pal.textSec))
+                Text("安装完成后将自动重启")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: pal.textSec))
 
             case .upToDate:
                 Button("前往 Releases") {
                     NSWorkspace.shared.open(GitHubReleaseParser.releasesPageURL)
                     dismiss()
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Spacer()
                 Button("重新检查") {
                     updater.checkForUpdatesManually(openSheet: true)
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Button("关闭") { dismiss() }
-                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
 
             case .error(_, let rel):
                 Button("前往 GitHub 下载") {
                     NSWorkspace.shared.open(rel?.htmlURL ?? GitHubReleaseParser.releasesPageURL)
                     dismiss()
                 }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Spacer()
                 Button("关闭") { dismiss() }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Button("重试") {
                     if rel != nil {
                         updater.startDownloadAndInstall()
@@ -728,12 +894,15 @@ struct UpdateDialogView: View {
                         updater.checkForUpdatesManually(openSheet: true)
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
 
             case .idle, .checking:
+                Text("工作区管理器 Pro · v\(updater.currentVersion)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(hex: pal.textMuted))
                 Spacer()
                 Button("关闭") { dismiss() }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1)))
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
             }
         }
     }

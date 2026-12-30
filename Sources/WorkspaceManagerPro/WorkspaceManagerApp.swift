@@ -7,22 +7,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keyMonitor: Any?
     private var flagsMonitor: Any?
     private var cmdHintWorkItem: DispatchWorkItem?
+    var isConfiguringWindow = false
+    var userExplicitlyHidWindow = false
+    private var initialSurfaceWorkItems: [DispatchWorkItem] = []
+    private var hasFinishedInitialFrameApply = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        UserDefaults.standard.set(HoverPreviewPolicy.toolTipDelayMs, forKey: "NSInitialToolTipDelay")
         NSApp.setActivationPolicy(.regular)
         if let iconURL = Bundle.main.url(forResource: "app_icon", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
         }
         DispatchQueue.main.async {
-            if let win = NSApp.windows.first {
-                self.configureWindow(win)
+            if let win = self.resolveMainWindow() {
+                self.configureWindow(win, forceFront: true)
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            WebKitWarmup.warmUpIfNeeded()
-        }
+        scheduleWebKitWarmup()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
             Task { @MainActor in
                 self.appState?.updateController.checkForUpdatesInBackgroundIfNeeded()
@@ -30,10 +33,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func configureWindow(_ win: NSWindow) {
-        guard let state = appState else { return }
+    private func scheduleWebKitWarmup() {
+        // Wait until the real main window exists so an offscreen worker window never steals initial focus
+        // (e.g. while macOS is showing a Keychain password prompt on first launch after upgrade).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self else { return }
+            if self.appState?.mainWindow != nil {
+                WebKitWarmup.warmUpIfNeeded()
+            } else {
+                self.scheduleWebKitWarmup()
+            }
+        }
+    }
+
+    func resolveMainWindow() -> NSWindow? {
+        NSApp.windows.first { Self.isEligibleMainWindow($0) }
+    }
+
+    static func isEligibleMainWindow(_ win: NSWindow) -> Bool {
+        let desc = WindowDescriptor(
+            isPanel: win is NSPanel,
+            isTitled: win.styleMask.contains(.titled),
+            identifier: win.identifier?.rawValue,
+            title: win.title
+        )
+        return WindowSelectionPolicy.isEligibleMainWindow(desc)
+    }
+
+    func configureWindow(_ win: NSWindow, forceFront: Bool = false) {
+        guard let state = appState, Self.isEligibleMainWindow(win) else { return }
+        if state.mainWindow === win {
+            return
+        }
+        isConfiguringWindow = true
+        defer { isConfiguringWindow = false }
+
         state.mainWindow = win
-        win.delegate = self
         win.tabbingMode = .disallowed
         if win.tabGroup?.isTabBarVisible == true {
             win.toggleTabBar(nil)
@@ -49,14 +84,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.styleMask.insert(.fullSizeContentView)
         win.isMovableByWindowBackground = true
+        win.minSize = NSSize(width: WindowGeometryPolicy.minWidth, height: WindowGeometryPolicy.minHeight)
         let tbH = win.frame.height - win.contentLayoutRect.height
         if tbH >= 28 && tbH <= 60 {
             state.titlebarHeight = tbH
         }
-        let w = max(860, state.repo.config.winW)
-        let h = max(560, state.repo.config.winH)
-        win.setContentSize(NSSize(width: w, height: h))
-        win.center()
+
+        // Single authoritative frame restore (avoids SwiftUI "main" vs NSWindow autosave conflicts).
+        let targetFrame = resolveLaunchFrame(for: win, state: state)
+        win.setFrame(targetFrame, display: true)
+        win.setFrameAutosaveName("")
+        win.delegate = self
+
+        // Re-apply once after SwiftUI's initial Window layout pass before enabling live geometry writes.
+        hasFinishedInitialFrameApply = false
+        DispatchQueue.main.async { [weak self, weak win] in
+            guard let self, let win else { return }
+            self.isConfiguringWindow = true
+            let current = win.frame
+            if abs(current.origin.x - targetFrame.origin.x) > 2
+                || abs(current.origin.y - targetFrame.origin.y) > 2
+                || abs(current.width - targetFrame.width) > 2
+                || abs(current.height - targetFrame.height) > 2 {
+                win.setFrame(targetFrame, display: true)
+            }
+            self.isConfiguringWindow = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.hasFinishedInitialFrameApply = true
+            }
+        }
+
         state.refreshTheme()
         state.updateWindowTitle()
         if state.statusBarController == nil {
@@ -68,6 +125,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.registerQuickChatHotkey()
         installKeyMonitor()
         installFlagsMonitor()
+        if forceFront {
+            // Explicitly surface and activate after first-launch Keychain prompts (SecurityAgent) dismiss.
+            scheduleInitialWindowSurface()
+        }
+    }
+
+    func cancelInitialWindowSurface() {
+        for item in initialSurfaceWorkItems {
+            item.cancel()
+        }
+        initialSurfaceWorkItems.removeAll()
+    }
+
+    private func scheduleInitialWindowSurface() {
+        cancelInitialWindowSurface()
+        userExplicitlyHidWindow = false
+        bringInitialWindowForward()
+        // macOS SecurityAgent can swallow a single synchronous activate call while dismissing the Keychain dialog.
+        for delay in [0.25, 0.75, 1.4] {
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, let state = self.appState else { return }
+                let win = state.mainWindow ?? self.resolveMainWindow()
+                if WindowSelectionPolicy.shouldRetryInitialSurface(
+                    userExplicitlyHid: self.userExplicitlyHidWindow,
+                    isWindowVisible: win?.isVisible == true,
+                    isAppActive: NSApp.isActive
+                ) {
+                    self.bringInitialWindowForward()
+                }
+            }
+            initialSurfaceWorkItems.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
+    }
+
+    private func bringInitialWindowForward() {
+        guard let state = appState, !userExplicitlyHidWindow else { return }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.unhide(nil)
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        if let win = state.mainWindow ?? resolveMainWindow() {
+            if state.mainWindow == nil {
+                state.mainWindow = win
+            }
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.orderFrontRegardless()
+            win.makeKeyAndOrderFront(nil)
+        }
+        state.updateWindowTitle()
+    }
+
+    private func resolveLaunchFrame(for win: NSWindow, state: AppState) -> CGRect {
+        let savedFromDefaults = WindowGeometryPolicy.decodeFrame(
+            UserDefaults.standard.string(forKey: WindowGeometryPolicy.userDefaultsKey)
+        )
+        let savedFromConfig = SavedWindowFrame(
+            x: state.repo.config.winX.map(CGFloat.init),
+            y: state.repo.config.winY.map(CGFloat.init),
+            width: CGFloat(state.repo.config.winW),
+            height: CGFloat(state.repo.config.winH)
+        )
+        let candidate = savedFromDefaults ?? savedFromConfig
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let targetScreen: CGRect = {
+            if let sx = candidate.x, let sy = candidate.y {
+                let probe = CGRect(x: sx, y: sy, width: max(1, candidate.width), height: max(1, candidate.height))
+                if let match = screens.first(where: { $0.intersects(probe) }) {
+                    return match
+                }
+            }
+            return win.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        }()
+        return WindowGeometryPolicy.resolvedLaunchFrame(saved: candidate, visibleScreenFrame: targetScreen)
     }
 
     private func hideCommandHints() {
@@ -229,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        guard let state = appState else { return }
+        guard let state = appState, !userExplicitlyHidWindow else { return }
         if state.mainWindow?.isVisible != true {
             state.bringToFront()
         }
@@ -255,11 +387,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
+        guard !isConfiguringWindow, hasFinishedInitialFrameApply else { return }
+        appState?.saveWindowGeometry()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !isConfiguringWindow, hasFinishedInitialFrameApply,
+              let win = notification.object as? NSWindow,
+              win === appState?.mainWindow else { return }
         appState?.saveWindowGeometry()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         hideCommandHints()
+    }
+}
+
+private struct MainWindowAccessor: NSViewRepresentable {
+    let onResolveWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WindowResolveNSView()
+        view.onResolveWindow = onResolveWindow
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let v = nsView as? WindowResolveNSView {
+            v.onResolveWindow = onResolveWindow
+            if let win = v.window {
+                onResolveWindow(win)
+            }
+        }
+    }
+
+    private final class WindowResolveNSView: NSView {
+        var onResolveWindow: ((NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let win = window {
+                onResolveWindow?(win)
+            }
+        }
     }
 }
 
@@ -275,14 +445,21 @@ struct WorkspaceManagerMacApp: App {
     var body: some Scene {
         Window("工作区管理器 Pro", id: "main") {
             MainWindowView(state: state)
+                .background(
+                    MainWindowAccessor { win in
+                        delegate.appState = state
+                        delegate.configureWindow(win, forceFront: true)
+                    }
+                )
                 .onAppear {
                     delegate.appState = state
-                    if let win = NSApp.windows.first, state.mainWindow !== win {
-                        delegate.configureWindow(win)
+                    if let win = delegate.resolveMainWindow(), state.mainWindow !== win {
+                        delegate.configureWindow(win, forceFront: true)
                     }
                 }
         }
         .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 740)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("设置...") {
@@ -302,12 +479,12 @@ struct WorkspaceManagerMacApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
-                Button("添加文件到工作区...") {
+                Button("添加文件…") {
                     state.browseAndAddFiles()
                 }
                 .keyboardShortcut("o", modifiers: .command)
 
-                Button(state.activeTab == .history ? "将最近历史保存为工作区..." : "将当前列表另存为工作区...") {
+                Button(state.activeTab == .history ? "存为新工作区…" : "另存为工作区…") {
                     state.saveHistorySheetActive = true
                 }
                 .keyboardShortcut("s", modifiers: .command)
@@ -340,7 +517,7 @@ struct WorkspaceManagerMacApp: App {
             }
 
             CommandGroup(after: .pasteboard) {
-                Button("粘贴路径或文件到工作区") {
+                Button("粘贴文件或路径") {
                     if !(NSApp.keyWindow?.firstResponder is NSTextView) {
                         state.pasteFilesFromPasteboard()
                     }
@@ -354,12 +531,12 @@ struct WorkspaceManagerMacApp: App {
                 }
                 .keyboardShortcut("k", modifiers: .command)
 
-                Button("搜索 / 过滤文件") {
+                Button("页内搜索") {
                     state.focusSearch()
                 }
                 .keyboardShortcut("f", modifiers: .command)
 
-                Button("聚焦工作区文件列表") {
+                Button("聚焦文件列表") {
                     state.focusWorkspaceTable()
                 }
                 .keyboardShortcut("l", modifiers: .command)
@@ -381,7 +558,7 @@ struct WorkspaceManagerMacApp: App {
 
                 Divider()
 
-                Button("收起 / 展开侧边栏") {
+                Button("切换侧边栏") {
                     state.toggleSidebar()
                 }
                 .keyboardShortcut("b", modifiers: .command)
@@ -399,7 +576,7 @@ struct WorkspaceManagerMacApp: App {
             }
 
             CommandGroup(replacing: .help) {
-                Button("快捷键与使用说明") {
+                Button("使用帮助") {
                     state.showHelpSheet = true
                 }
                 .keyboardShortcut("?", modifiers: .command)

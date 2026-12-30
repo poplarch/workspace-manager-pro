@@ -43,7 +43,7 @@ struct CodeBlockCardView: View {
                         .foregroundColor(Color(hex: local.wrapLines ? palette.accentText : palette.textSec))
                 }
                 .buttonStyle(.plain)
-                .help("切换代码自动换行与横向滚动")
+                .help("切换自动换行")
 
                 CopyActionButton(
                     title: "复制",

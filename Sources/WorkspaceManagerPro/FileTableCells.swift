@@ -63,10 +63,242 @@ final class StyledHeaderCell: NSTableHeaderCell {
     }
 }
 
+private final class RowActionIconButton: NSButton {
+    var normalTint: NSColor = .labelColor
+    var hoverTint: NSColor = .controlAccentColor
+    var hoverFill: NSColor = .clear
+    private var tracking: NSTrackingArea?
+    private var hovering = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        bezelStyle = .shadowlessSquare
+        isBordered = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking {
+            removeTrackingArea(tracking)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    func applyColors() {
+        contentTintColor = hovering ? hoverTint : normalTint
+        layer?.backgroundColor = hovering ? hoverFill.cgColor : NSColor.clear.cgColor
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        // Do not call super so sub-button tracking events never bubble to FinderTableRowView
+        hovering = true
+        applyColors()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        // Do not call super so gliding between eye / folder / sparkles never hides the pill
+        hovering = false
+        applyColors()
+    }
+
+    func resetHover() {
+        hovering = false
+        applyColors()
+    }
+}
+
 final class FinderTableRowView: NSTableRowView {
     var activeSelectionColor: NSColor = .selectedContentBackgroundColor
     var inactiveSelectionColor: NSColor = .unemphasizedSelectedContentBackgroundColor
     var activeBorderColor: NSColor?
+    var alternatingFillColor: NSColor?
+    var isEvenRow: Bool = true
+    var hoverBackgroundColor: NSColor?
+    var actionBgColor: NSColor = .windowBackgroundColor
+    var actionBorderColor: NSColor = .separatorColor
+    var actionIconColor: NSColor = .labelColor
+    var actionHoverIconColor: NSColor = .controlAccentColor
+    var actionHoverBgColor: NSColor = .clear
+    var onPreview: (() -> Void)?
+    var onReveal: (() -> Void)?
+    var onSendToAI: (() -> Void)?
+
+    private var isHovered: Bool = false
+    private let actionsContainer = NSView()
+    private var actionsTrailingConstraint: NSLayoutConstraint?
+    private var actionButtons: [RowActionIconButton] = []
+    private var actionsConfigured = false
+
+    /// Prevent AppKit from forcing template SF Symbols and labels white on selected rows
+    /// when we paint our own light/dark tinted selection background.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        .normal
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
+        actionsContainer.isHidden = true
+        for btn in actionButtons {
+            btn.resetHover()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        if actionsConfigured {
+            updateActionTrailingConstant()
+        }
+    }
+
+    private func setupActionsIfNeeded() {
+        guard !actionsConfigured else { return }
+        actionsConfigured = true
+        actionsContainer.translatesAutoresizingMaskIntoConstraints = false
+        actionsContainer.wantsLayer = true
+        actionsContainer.layer?.cornerRadius = 6
+        actionsContainer.layer?.borderWidth = 1
+        actionsContainer.layer?.shadowColor = NSColor.black.cgColor
+        actionsContainer.layer?.shadowOpacity = 0.08
+        actionsContainer.layer?.shadowRadius = 4
+        actionsContainer.layer?.shadowOffset = CGSize(width: 0, height: -1)
+        actionsContainer.isHidden = true
+
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        func makeIconBtn(symbol: String, tip: String, action: Selector) -> RowActionIconButton {
+            let btn = RowActionIconButton()
+            btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+            btn.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
+            btn.toolTip = tip
+            btn.target = self
+            btn.action = action
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                btn.widthAnchor.constraint(equalToConstant: 24),
+                btn.heightAnchor.constraint(equalToConstant: 22)
+            ])
+            return btn
+        }
+
+        let b1 = makeIconBtn(symbol: "eye", tip: "快速预览 (Space)", action: #selector(handlePreview))
+        let b2 = makeIconBtn(symbol: "folder", tip: "在访达中显示 (⌘↩)", action: #selector(handleReveal))
+        let b3 = makeIconBtn(symbol: "sparkles", tip: "AI 分析", action: #selector(handleSendToAI))
+        actionButtons = [b1, b2, b3]
+        for btn in actionButtons {
+            stack.addArrangedSubview(btn)
+        }
+
+        actionsContainer.addSubview(stack)
+        addSubview(actionsContainer)
+        let trailing = actionsContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
+        actionsTrailingConstraint = trailing
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: actionsContainer.leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(equalTo: actionsContainer.trailingAnchor, constant: -4),
+            stack.topAnchor.constraint(equalTo: actionsContainer.topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: actionsContainer.bottomAnchor, constant: -2),
+            trailing,
+            actionsContainer.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+        updateActionTrailingConstant()
+    }
+
+    private func updateActionTrailingConstant() {
+        guard let trailing = actionsTrailingConstraint else { return }
+        if let table = superview as? NSTableView,
+           let clip = table.enclosingScrollView?.contentView {
+            let visibleInRow = convert(clip.bounds, from: clip)
+            trailing.constant = TableColumnAutoFitPolicy.actionTrailingConstant(
+                rowMaxX: bounds.maxX,
+                visibleMaxX: visibleInRow.maxX,
+                inset: 14
+            )
+        } else {
+            trailing.constant = -14
+        }
+    }
+
+    func applyActionAppearance() {
+        actionsContainer.layer?.backgroundColor = actionBgColor.withAlphaComponent(0.98).cgColor
+        actionsContainer.layer?.borderColor = actionBorderColor.cgColor
+        for btn in actionButtons {
+            btn.normalTint = actionIconColor
+            btn.hoverTint = actionHoverIconColor
+            btn.hoverFill = actionHoverBgColor
+            btn.applyColors()
+        }
+    }
+
+    func showActions() {
+        isHovered = true
+        setupActionsIfNeeded()
+        updateActionTrailingConstant()
+        applyActionAppearance()
+        // Guarantee the floating pill stays above all column cell views even after reloads/reuses.
+        if actionsContainer.superview === self && subviews.last !== actionsContainer {
+            addSubview(actionsContainer, positioned: .above, relativeTo: nil)
+        }
+        actionsContainer.isHidden = false
+        needsDisplay = true
+    }
+
+    func hideActions() {
+        isHovered = false
+        actionsContainer.isHidden = true
+        for btn in actionButtons {
+            btn.resetHover()
+        }
+        needsDisplay = true
+    }
+
+    func refreshHoverFromPointer() {
+        guard let win = window, win.isKeyWindow, !isHiddenOrHasHiddenAncestor else {
+            if isHovered { hideActions() }
+            return
+        }
+        let localPt = convert(win.mouseLocationOutsideOfEventStream, from: nil)
+        if bounds.contains(localPt) {
+            showActions()
+        } else if isHovered {
+            hideActions()
+        }
+    }
+
+    @objc private func handlePreview() { onPreview?() }
+    @objc private func handleReveal() { onReveal?() }
+    @objc private func handleSendToAI() { onSendToAI?() }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 10, dy: 0.5)
+        if !isSelected && isHovered, let hover = hoverBackgroundColor {
+            let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            hover.setFill()
+            path.fill()
+            return
+        }
+        if !isSelected && !isEvenRow, let alt = alternatingFillColor {
+            let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            alt.setFill()
+            path.fill()
+        }
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
@@ -241,8 +473,94 @@ final class NameNoteCellView: NSView {
     }
 }
 
+final class AutoFitTableHeaderView: NSTableHeaderView {
+    var onDoubleClickDivider: ((Int) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2, let table = tableView {
+            let pt = convert(event.locationInWindow, from: nil)
+            let rects = (0..<table.tableColumns.count).map { headerRect(ofColumn: $0) }
+            if let colIndex = TableColumnAutoFitPolicy.hitColumnIndex(atX: pt.x, columnRects: rects) {
+                onDoubleClickDivider?(colIndex)
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
+}
+
 final class InteractiveTableView: NSTableView {
     weak var coordinator: FileTableView.Coordinator?
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoveredRow: Int = -1
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        updateHoveredRow(at: event.locationInWindow)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        updateHoveredRow(at: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if let win = window {
+            let pt = convert(win.mouseLocationOutsideOfEventStream, from: nil)
+            if bounds.contains(pt) {
+                updateHoveredRow(at: win.mouseLocationOutsideOfEventStream)
+                return
+            }
+        }
+        clearHoveredRow()
+    }
+
+    func updateHoveredRow(at windowPoint: NSPoint) {
+        let localPt = convert(windowPoint, from: nil)
+        let nextRow = row(at: localPt)
+        guard nextRow >= 0 && nextRow < numberOfRows else {
+            clearHoveredRow()
+            return
+        }
+        if hoveredRow != nextRow {
+            if hoveredRow >= 0 && hoveredRow < numberOfRows {
+                (rowView(atRow: hoveredRow, makeIfNecessary: false) as? FinderTableRowView)?.hideActions()
+            }
+            hoveredRow = nextRow
+        }
+        (rowView(atRow: nextRow, makeIfNecessary: false) as? FinderTableRowView)?.showActions()
+    }
+
+    func clearHoveredRow() {
+        if hoveredRow >= 0 && hoveredRow < numberOfRows {
+            (rowView(atRow: hoveredRow, makeIfNecessary: false) as? FinderTableRowView)?.hideActions()
+        }
+        hoveredRow = -1
+    }
+
+    func refreshHoverState() {
+        guard let win = window, win.isKeyWindow, !isHiddenOrHasHiddenAncestor else {
+            clearHoveredRow()
+            return
+        }
+        updateHoveredRow(at: win.mouseLocationOutsideOfEventStream)
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let pt = convert(event.locationInWindow, from: nil)

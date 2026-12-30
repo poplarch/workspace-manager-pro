@@ -39,7 +39,7 @@ struct InlineFilterField: View {
                 .stroke(Color(hex: isFocused.wrappedValue ? palette.focusBorder : palette.border), lineWidth: 1)
         )
         .cornerRadius(6)
-        .help("支持拼音/首字母、备注检索\n组合：空格(与)  |(或)  !(排除)\n限定：all:跨全区  ext:pdf,docx  path:目录（或 /）\n快捷键：⌘F 聚焦 · ↩ 打开首项 · Esc 清空")
+        .help("拼音 / 首字母 / 备注都能搜\n空格=且 · |=或 · !=排除\next:pdf · path:目录 · all:跨工作区")
     }
 }
 

@@ -107,7 +107,7 @@ struct MermaidDiagramCardView: View {
                         .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
-                    .help(state.actualSizeMode ? "完整缩放以适应阅读区宽度" : "按 1:1 原始比例滚动查看细节")
+                    .help(state.actualSizeMode ? "适应卡片宽度" : "按 1:1 原图查看")
                 }
 
                 if !state.renderFailed {
@@ -127,7 +127,7 @@ struct MermaidDiagramCardView: View {
                         .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
-                    .help("在独立可缩放窗口中查看大图")
+                    .help("放大查看")
                 }
 
                 Button {
@@ -209,7 +209,7 @@ struct MermaidDiagramCardView: View {
                                     .onTapGesture {
                                         MermaidPreviewPanelController.shared.show(code: code, palette: palette)
                                     }
-                                    .help("可自由滚动查看细节，点击放大查看矢量大图")
+                                    .help("可拖拽滚动，点击放大")
                             }
                             .frame(height: viewportH)
                         } else {
@@ -226,7 +226,7 @@ struct MermaidDiagramCardView: View {
                                 .onTapGesture {
                                     MermaidPreviewPanelController.shared.show(code: code, palette: palette)
                                 }
-                                .help("点击放大查看矢量大图")
+                                .help("点击放大")
                         }
                     } else {
                         let estH = ChineseTypography.estimateDiagramPlaceholderHeight(for: code)

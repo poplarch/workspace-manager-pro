@@ -8,6 +8,7 @@ import WorkspaceManagerCore
 @MainActor
 final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
     static let shared = DiagramRenderWorker()
+    static let windowIdentifier = WindowSelectionPolicy.workerWindowIdentifier
 
     struct MermaidResult {
         let svg: String
@@ -135,6 +136,8 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
         win.backgroundColor = .clear
         win.ignoresMouseEvents = true
         win.hasShadow = false
+        win.isExcludedFromWindowsMenu = true
+        win.identifier = NSUserInterfaceItemIdentifier(Self.windowIdentifier)
         win.collectionBehavior = [.transient, .ignoresCycle, .stationary]
 
         let cfg = WKWebViewConfiguration()

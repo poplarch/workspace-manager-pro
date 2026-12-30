@@ -5,6 +5,7 @@ import WorkspaceManagerCore
 
 final class SidebarLocalState: ObservableObject {
     @Published var newWorkspaceName: String = ""
+    @Published var showNewWorkspaceInput: Bool = false
     @Published var dropTargetWs: String? = nil
     @Published var reorderInsertTarget: (name: String, after: Bool)? = nil
     @Published var draggingWsName: String? = nil
@@ -30,9 +31,63 @@ struct WorkspaceSidebarView: View {
     var body: some View {
         let pal = state.palette
         VStack(alignment: .leading, spacing: 8) {
-            Text("工作区列表")
-                .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
-                .foregroundColor(Color(hex: pal.textSec))
+            HStack(spacing: 6) {
+                Text("工作区")
+                    .font(.system(size: max(12, state.fontSize - 1), weight: .semibold))
+                    .foregroundStyle(Color(hex: pal.textSec))
+                Spacer()
+                if state.showCommandHints {
+                    shortcutKeycap("⌘N", pal: pal)
+                }
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        local.showNewWorkspaceInput.toggle()
+                    }
+                    if local.showNewWorkspaceInput {
+                        DispatchQueue.main.async { isNewWsFocused = true }
+                    }
+                } label: {
+                    Image(systemName: local.showNewWorkspaceInput ? "xmark" : "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(hex: pal.icon))
+                        .frame(width: 22, height: 22)
+                        .background(Color(hex: pal.bgElevated))
+                        .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+                .help("新建工作区 (⌘N)")
+            }
+
+            if local.showNewWorkspaceInput {
+                HStack(spacing: 6) {
+                    TextField("新工作区名称…", text: $local.newWorkspaceName)
+                        .focused($isNewWsFocused)
+                        .textFieldStyle(.plain)
+                        .clearInputOnEscape($local.newWorkspaceName)
+                        .onExitCommand {
+                            local.showNewWorkspaceInput = false
+                        }
+                        .font(.system(size: max(12, state.fontSize - 1)))
+                        .foregroundStyle(Color(hex: pal.text))
+                        .padding(.horizontal, 9)
+                        .frame(height: 28)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color(hex: pal.accent).opacity(0.6), lineWidth: 1)
+                        )
+                        .cornerRadius(6)
+                        .onSubmit {
+                            submitNewWorkspace()
+                        }
+
+                    Button("创建") {
+                        submitNewWorkspace()
+                    }
+                    .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: max(11.5, state.fontSize - 1.5), height: 28))
+                    .disabled(local.newWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
 
             GeometryReader { scrollGeo in
                 ScrollView(.vertical, showsIndicators: true) {
@@ -40,61 +95,44 @@ struct WorkspaceSidebarView: View {
                         RightClickMenuOverlay {
                             buildBlankAreaMenu()
                         }
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(pinnedList.enumerated()), id: \.element) { idx, ws in
-                                workspaceRow(ws, pal: pal, index: idx)
+                        if pinnedList.isEmpty && normalList.isEmpty {
+                            VStack(spacing: 6) {
+                                Image(systemName: "folder.badge.plus")
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(Color(hex: pal.textMuted))
+                                Text("点击右上角 + 新建")
+                                    .font(.system(size: max(11.5, state.fontSize - 2)))
+                                    .foregroundStyle(Color(hex: pal.textMuted))
                             }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
+                        } else {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(pinnedList.enumerated()), id: \.element) { idx, ws in
+                                    workspaceRow(ws, pal: pal, index: idx)
+                                }
 
-                            if !pinnedList.isEmpty && !normalList.isEmpty {
-                                Rectangle()
-                                    .fill(Color(hex: pal.divider))
-                                    .frame(height: 1)
-                                    .padding(.vertical, 3)
-                            }
+                                if !pinnedList.isEmpty && !normalList.isEmpty {
+                                    Rectangle()
+                                        .fill(Color(hex: pal.divider))
+                                        .frame(height: 1)
+                                        .padding(.vertical, 3)
+                                }
 
-                            ForEach(Array(normalList.enumerated()), id: \.element) { idx, ws in
-                                workspaceRow(ws, pal: pal, index: pinnedList.count + idx)
+                                ForEach(Array(normalList.enumerated()), id: \.element) { idx, ws in
+                                    workspaceRow(ws, pal: pal, index: pinnedList.count + idx)
+                                }
                             }
+                            .padding(2)
                         }
-                        .padding(2)
                     }
                     .frame(minWidth: scrollGeo.size.width, minHeight: scrollGeo.size.height, alignment: .topLeading)
                 }
             }
-
-            HStack(spacing: 6) {
-                TextField("新工作区…", text: $local.newWorkspaceName)
-                    .focused($isNewWsFocused)
-                    .textFieldStyle(.plain)
-                    .clearInputOnEscape($local.newWorkspaceName)
-                    .font(.system(size: max(12, state.fontSize - 1)))
-                    .foregroundColor(Color(hex: pal.text))
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(Color(hex: pal.bgCard))
-                    .overlay(alignment: .trailing) {
-                        if state.showCommandHints {
-                            shortcutKeycap("⌘N", pal: pal)
-                                .padding(.trailing, 8)
-                        }
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color(hex: pal.border), lineWidth: 1)
-                    )
-                    .cornerRadius(6)
-                    .onSubmit {
-                        submitNewWorkspace()
-                    }
-
-                Button("新建") {
-                    submitNewWorkspace()
-                }
-                .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(12, state.fontSize - 1), height: 30))
-            }
         }
         .onChange(of: state.focusNewWorkspaceTrigger) { _ in
-            isNewWsFocused = true
+            local.showNewWorkspaceInput = true
+            DispatchQueue.main.async { isNewWsFocused = true }
         }
         .onChange(of: state.inlineEditingWorkspaceName) { target in
             if let target = target {
@@ -211,7 +249,16 @@ struct WorkspaceSidebarView: View {
             }
         }
         .contentShape(Rectangle())
+        .overlay(
+            SidebarHoverAnchorOverlay(
+                content: Self.hoverContent(for: ws),
+                palette: pal,
+                sidebarWidth: state.sidebarWidth,
+                enabled: state.inlineEditingWorkspaceName == nil && local.draggingWsName == nil
+            )
+        )
         .onTapGesture {
+            SidebarHoverCardPresenter.shared.hideImmediately()
             NSApp.keyWindow?.makeFirstResponder(nil)
             let now = Date()
             let isDouble = (local.lastTapWs == ws.name && now.timeIntervalSince(local.lastTapTime) <= NSEvent.doubleClickInterval)
@@ -250,11 +297,28 @@ struct WorkspaceSidebarView: View {
     }
 
     private func submitNewWorkspace() {
-        let name = local.newWorkspaceName
+        let trimmed = local.newWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
         local.newWorkspaceName = ""
+        local.showNewWorkspaceInput = false
         isNewWsFocused = false
         NSApp.keyWindow?.makeFirstResponder(nil)
-        state.createWorkspace(name: name)
+        state.createWorkspace(name: trimmed)
+    }
+
+    static func hoverContent(for ws: WorkspaceSummary) -> SidebarHoverContent {
+        var meta: [SidebarHoverMetaItem] = [
+            SidebarHoverMetaItem(symbol: "folder", text: "\(ws.fileCount) 个文件"),
+            SidebarHoverMetaItem(symbol: "clock", text: "更新于 \(HoverTimestampFormatter.format(ws.mtime))")
+        ]
+        if ws.isPinned {
+            meta.append(SidebarHoverMetaItem(symbol: "pin.fill", text: "已置顶"))
+        }
+        return SidebarHoverContent(
+            id: "ws.\(ws.name)",
+            title: ws.name,
+            metadata: meta
+        )
     }
 
     private func buildRowMenu(for ws: WorkspaceSummary) -> NSMenu {
@@ -262,22 +326,22 @@ struct WorkspaceSidebarView: View {
             state.selectWorkspace(ws.name)
         }
         let menu = NSMenu()
-        menu.addItem(ActionMenuItem("启动工作区", symbol: "play.fill", keyEquivalent: "\r") {
+        menu.addItem(ActionMenuItem("全部打开", symbol: "play.fill", keyEquivalent: "\r") {
             state.selectWorkspace(ws.name)
             state.launchSelectedWorkspaces()
         })
         menu.addItem(ActionMenuItem(
-            ws.isPinned ? "取消置顶" : "置顶工作区",
+            ws.isPinned ? "取消置顶" : "置顶",
             symbol: ws.isPinned ? "pin.slash" : "pin"
         ) {
             state.togglePinWorkspace(ws.name)
         })
         menu.addItem(.separator())
-        menu.addItem(ActionMenuItem("重命名...", symbol: "pencil", keyEquivalent: "\r", modifiers: [.option]) {
+        menu.addItem(ActionMenuItem("重命名…", symbol: "pencil", keyEquivalent: "\r", modifiers: [.option]) {
             local.editingNewName = ws.name
             state.inlineEditingWorkspaceName = ws.name
         })
-        menu.addItem(ActionMenuItem("导出工作区...", symbol: "square.and.arrow.up") {
+        menu.addItem(ActionMenuItem("导出…", symbol: "square.and.arrow.up") {
             state.selectWorkspace(ws.name)
             state.exportCurrentWorkspace()
         })
@@ -290,13 +354,14 @@ struct WorkspaceSidebarView: View {
 
     private func buildBlankAreaMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(ActionMenuItem("新建工作区", symbol: "plus") {
-            isNewWsFocused = true
+        menu.addItem(ActionMenuItem("新建工作区", symbol: "plus", keyEquivalent: "n", modifiers: [.command]) {
+            local.showNewWorkspaceInput = true
+            DispatchQueue.main.async { isNewWsFocused = true }
         })
-        menu.addItem(ActionMenuItem("导入工作区...", symbol: "square.and.arrow.down") {
+        menu.addItem(ActionMenuItem("导入工作区…", symbol: "square.and.arrow.down") {
             state.importWorkspace()
         })
-        menu.addItem(ActionMenuItem("按最近修改时间排序", symbol: "arrow.up.arrow.down") {
+        menu.addItem(ActionMenuItem("按修改时间排序", symbol: "arrow.up.arrow.down") {
             let ordered = state.workspaces.sorted { a, b in
                 if a.isPinned != b.isPinned { return a.isPinned }
                 return a.mtime > b.mtime

@@ -20,16 +20,33 @@ extension AppState {
     }
 
     func bringToFront() {
+        if let delegate = NSApp.delegate as? AppDelegate {
+            delegate.userExplicitlyHidWindow = false
+        }
         NSApp.setActivationPolicy(.regular)
         NSApp.unhide(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        if let win = mainWindow {
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        let target = mainWindow ?? NSApp.windows.first { AppDelegate.isEligibleMainWindow($0) }
+        if let win = target {
+            if mainWindow == nil {
+                mainWindow = win
+            }
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.orderFrontRegardless()
             win.makeKeyAndOrderFront(nil)
         }
         updateWindowTitle()
     }
 
     func hideToBackground() {
+        // Persist the last valid visible frame before ordering out.
+        saveWindowGeometry()
+        if let delegate = NSApp.delegate as? AppDelegate {
+            delegate.userExplicitlyHidWindow = true
+            delegate.cancelInitialWindowSurface()
+        }
         QuickLookCoordinator.shared.closeIfVisible()
         mainWindow?.orderOut(nil)
         NSApp.setActivationPolicy(.accessory)
@@ -42,6 +59,30 @@ extension AppState {
         } else {
             bringToFront()
         }
+    }
+
+    func toggleMaximizeMainWindow() {
+        guard let win = mainWindow ?? NSApp.windows.first(where: { AppDelegate.isEligibleMainWindow($0) }),
+              let screen = win.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let f = win.frame
+        let isAlreadyMaximized = WindowGeometryPolicy.isMaximized(frame: f, visibleScreenFrame: visible)
+        if isAlreadyMaximized {
+            let target: NSRect
+            if let saved = preMaximizeFrame,
+               saved.width >= WindowGeometryPolicy.minWidth,
+               saved.height >= WindowGeometryPolicy.minHeight {
+                target = saved
+            } else {
+                target = WindowGeometryPolicy.resolvedLaunchFrame(saved: nil, visibleScreenFrame: visible)
+            }
+            preMaximizeFrame = nil
+            win.setFrame(target, display: true, animate: true)
+        } else {
+            preMaximizeFrame = f
+            win.setFrame(visible, display: true, animate: true)
+        }
+        saveWindowGeometry()
     }
 
     func quitApp() {
@@ -66,8 +107,20 @@ extension AppState {
 
     func saveWindowGeometry() {
         guard let win = mainWindow else { return }
-        repo.config.winW = Int(win.frame.width)
-        repo.config.winH = Int(win.frame.height)
+        let isConfiguring = (NSApp.delegate as? AppDelegate)?.isConfiguringWindow ?? false
+        guard WindowGeometryPolicy.shouldPersist(
+            frame: win.frame,
+            isVisible: win.isVisible,
+            isConfiguring: isConfiguring
+        ) else {
+            return
+        }
+        let encoded = WindowGeometryPolicy.encodeFrame(win.frame)
+        UserDefaults.standard.set(encoded, forKey: WindowGeometryPolicy.userDefaultsKey)
+        repo.config.winX = Int(win.frame.origin.x.rounded())
+        repo.config.winY = Int(win.frame.origin.y.rounded())
+        repo.config.winW = Int(win.frame.size.width.rounded())
+        repo.config.winH = Int(win.frame.size.height.rounded())
         repo.config.sidebarWidth = Int(sidebarWidth)
         repo.saveConfig()
     }

@@ -272,6 +272,8 @@ public final class WorkspaceRepository {
         if let ui = sections["UI"] {
             if let v = ui["w"].flatMap(Int.init) { config.winW = v }
             if let v = ui["h"].flatMap(Int.init) { config.winH = v }
+            if let v = ui["x"].flatMap(Int.init) { config.winX = v }
+            if let v = ui["y"].flatMap(Int.init) { config.winY = v }
             if let v = ui["sidebarwidth"].flatMap(Int.init) { config.sidebarWidth = v }
         }
     }
@@ -310,6 +312,8 @@ public final class WorkspaceRepository {
             "[UI]",
             "w = \(config.winW)",
             "h = \(config.winH)",
+            "x = \(config.winX.map(String.init) ?? "")",
+            "y = \(config.winY.map(String.init) ?? "")",
             "sidebarwidth = \(config.sidebarWidth)",
             ""
         ]

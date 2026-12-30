@@ -61,6 +61,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
 
     @Published var activeACPNotice: ACPNoticePrompt? = nil
     var onOpenAISettingsRequested: (() -> Void)? = nil
+    var paletteProvider: (() -> ThemePalette)? = nil
     private var quickACPSessionId: String? = nil
 
     private var grokOAuthSession: GrokOAuthSession?
@@ -1516,7 +1517,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
             notice = ACPNoticePrompt(
                 kind: .authRequired,
                 title: "ACP 尚未登录",
-                message: "请先在终端执行 `agy acp --login` 完成 Google 账号登录后重试。",
+                message: "请先在终端执行 agy acp --login 完成 Google 账号登录后重试。",
                 canRetryWithAPIKey: false,
                 retryWithAPIKey: nil
             )
@@ -1526,27 +1527,51 @@ final class AIController: ObservableObject, @unchecked Sendable {
         guard let notice, let decision = ACPAlertPolicy.resolve(kind: errorKind, hasAPIKey: hasKey) else { return }
         activeACPNotice = notice
 
-        let alert = NSAlert()
-        alert.messageText = notice.title
-        alert.informativeText = notice.message
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: decision.primaryButtonTitle)
-        alert.addButton(withTitle: decision.secondaryButtonTitle)
-        if alert.runModal() == .alertFirstButtonReturn {
-            switch notice.kind {
-            case .quotaExceeded:
-                if decision.canRetryWithAPIKey {
-                    notice.retryWithAPIKey?()
-                } else {
-                    onOpenAISettingsRequested?()
-                }
-            case .executableNotFound:
-                onOpenAISettingsRequested?()
-            case .authRequired:
-                openACPTerminalLogin(configuredPath: config.acpConfig.executablePath)
-            }
+        let tone: AppAlertTone
+        let symbol: String
+        switch notice.kind {
+        case .quotaExceeded:
+            tone = .warning
+            symbol = "exclamationmark.triangle.fill"
+        case .executableNotFound:
+            tone = .warning
+            symbol = "questionmark.folder.fill"
+        case .authRequired:
+            tone = .info
+            symbol = "terminal.fill"
         }
-        activeACPNotice = nil
+        let pal = paletteProvider?() ?? ThemePalette.forTheme(
+            NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
+        )
+        AppAlertPresenter.confirm(
+            palette: pal,
+            tone: tone,
+            symbol: symbol,
+            title: notice.title,
+            message: notice.message,
+            width: 440,
+            cancelTitle: decision.secondaryButtonTitle,
+            confirmTitle: decision.primaryButtonTitle,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                switch notice.kind {
+                case .quotaExceeded:
+                    if decision.canRetryWithAPIKey {
+                        notice.retryWithAPIKey?()
+                    } else {
+                        self.onOpenAISettingsRequested?()
+                    }
+                case .executableNotFound:
+                    self.onOpenAISettingsRequested?()
+                case .authRequired:
+                    self.openACPTerminalLogin(configuredPath: self.config.acpConfig.executablePath)
+                }
+                self.activeACPNotice = nil
+            },
+            onCancel: { [weak self] in
+                self?.activeACPNotice = nil
+            }
+        )
     }
 
     func openACPTerminalLogin(configuredPath: String) {

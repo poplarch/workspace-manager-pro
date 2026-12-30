@@ -108,7 +108,7 @@ struct MarkdownImageBlockView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("点击查看大图")
+                .help("查看大图")
 
                 if !alt.isEmpty {
                     Text(alt)

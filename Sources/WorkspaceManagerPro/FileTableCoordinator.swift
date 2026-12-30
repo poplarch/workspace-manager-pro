@@ -45,6 +45,27 @@ extension FileTableView {
             rv.activeSelectionColor = NSColor(hex: pal.accentTint)
             rv.inactiveSelectionColor = NSColor(hex: pal.selBg)
             rv.activeBorderColor = NSColor(hex: pal.accent).withAlphaComponent(pal.isDark ? 0.45 : 0.30)
+            rv.isEvenRow = (row % 2 == 0)
+            rv.alternatingFillColor = NSColor(hex: pal.text).withAlphaComponent(pal.isDark ? 0.03 : 0.022)
+            rv.hoverBackgroundColor = NSColor(hex: pal.bgElevated)
+            rv.actionBgColor = NSColor(hex: pal.bgCard)
+            rv.actionBorderColor = NSColor(hex: pal.border)
+            rv.actionIconColor = NSColor(hex: pal.icon)
+            rv.actionHoverIconColor = NSColor(hex: pal.accentText)
+            rv.actionHoverBgColor = NSColor(hex: pal.isDark ? pal.bgHover : pal.accentTint)
+            rv.applyActionAppearance()
+            if row < cachedEntries.count {
+                let path = cachedEntries[row].path
+                rv.onPreview = { [weak self] in
+                    self?.parent.onPreviewSelected([path])
+                }
+                rv.onReveal = { [weak self] in
+                    self?.parent.onRevealInFinder([path])
+                }
+                rv.onSendToAI = { [weak self] in
+                    self?.parent.onSendToAI?([path])
+                }
+            }
             return rv
         }
 
@@ -128,6 +149,70 @@ extension FileTableView {
             default: return
             }
             parent.onHeaderClick?(col)
+        }
+
+        func autoFitColumn(at index: Int) {
+            guard let table = tableView,
+                  index >= 0,
+                  index < table.tableColumns.count else { return }
+            let column = table.tableColumns[index]
+            let colId = column.identifier.rawValue
+            let fs = parent.fontSize
+
+            let headerFont = NSFont.systemFont(ofSize: max(11.5, fs - 1.5), weight: .semibold)
+            let headerTextW = (column.title as NSString).size(withAttributes: [.font: headerFont]).width + 24
+
+            var widest: CGFloat = 0
+            let sampleRows = cachedEntries.prefix(600)
+            switch colId {
+            case "name":
+                let nameFont = NSFont.systemFont(ofSize: fs, weight: .regular)
+                let noteFont = NSFont.systemFont(ofSize: max(10.5, fs - 2.5), weight: .medium)
+                for entry in sampleRows {
+                    let nameW = (entry.name as NSString).size(withAttributes: [.font: nameFont]).width
+                    var noteW: CGFloat = 0
+                    if !entry.note.isEmpty {
+                        let rawNote = (entry.note as NSString).size(withAttributes: [.font: noteFont]).width + 12
+                        noteW = 8 + min(180, rawNote)
+                    }
+                    // 6 leading + 18 icon + 6 gap + name + note + 10 trailing
+                    widest = max(widest, 6 + 18 + 6 + nameW + noteW + 10)
+                }
+
+            case "size":
+                let font = NSFont.monospacedDigitSystemFont(ofSize: max(11, fs - 1), weight: .regular)
+                for entry in sampleRows {
+                    let w = (entry.sizeStr as NSString).size(withAttributes: [.font: font]).width
+                    widest = max(widest, 4 + w + 12)
+                }
+
+            case "mtime":
+                let font = NSFont.monospacedDigitSystemFont(ofSize: max(11, fs - 1), weight: .regular)
+                for entry in sampleRows {
+                    let w = (entry.timeStr as NSString).size(withAttributes: [.font: font]).width
+                    widest = max(widest, 12 + w + 8)
+                }
+
+            case "path":
+                let font = NSFont.systemFont(ofSize: max(11, fs - 1))
+                for entry in sampleRows {
+                    let w = (entry.path as NSString).size(withAttributes: [.font: font]).width
+                    widest = max(widest, 10 + w + 8)
+                }
+
+            default:
+                return
+            }
+
+            let targetW = TableColumnAutoFitPolicy.fittedWidth(
+                contentWidth: widest,
+                headerWidth: headerTextW,
+                minWidth: column.minWidth,
+                maxWidth: column.maxWidth
+            )
+            column.width = targetW
+            table.tile()
+            table.headerView?.needsDisplay = true
         }
 
         @objc func handleDoubleClick() {

@@ -12,16 +12,16 @@ extension FileTableView.Coordinator {
             guard !paths.isEmpty else { return nil }
             let menu = NSMenu()
 
-            let openItem = NSMenuItem(title: "打开文件", action: #selector(ctxOpen), keyEquivalent: "\r")
+            let openItem = NSMenuItem(title: "打开", action: #selector(ctxOpen), keyEquivalent: "\r")
             openItem.keyEquivalentModifierMask = []
-            openItem.attributedTitle = makeMenuTitle("打开文件", symbol: "arrow.up.right.square")
+            openItem.attributedTitle = makeMenuTitle("打开", symbol: "arrow.up.right.square")
             openItem.target = self
             openItem.representedObject = paths
             menu.addItem(openItem)
 
-            let revealItem = NSMenuItem(title: "在访达中定位", action: #selector(ctxReveal), keyEquivalent: "\r")
+            let revealItem = NSMenuItem(title: "在访达中显示", action: #selector(ctxReveal), keyEquivalent: "\r")
             revealItem.keyEquivalentModifierMask = [.command]
-            revealItem.attributedTitle = makeMenuTitle("在访达中定位", symbol: "folder")
+            revealItem.attributedTitle = makeMenuTitle("在访达中显示", symbol: "folder")
             revealItem.target = self
             revealItem.representedObject = paths
             menu.addItem(revealItem)
@@ -29,30 +29,30 @@ extension FileTableView.Coordinator {
             if parent.isGlobalSearchMode, paths.count == 1,
                let entry = cachedEntries.first(where: { $0.path == paths[0] }),
                !entry.sourceWorkspace.isEmpty {
-                let jumpItem = NSMenuItem(title: "定位到工作区「\(entry.sourceWorkspace)」", action: #selector(ctxJumpToWs(_:)), keyEquivalent: "")
-                jumpItem.attributedTitle = makeMenuTitle("定位到工作区「\(entry.sourceWorkspace)」", symbol: "arrow.right.circle")
+                let jumpItem = NSMenuItem(title: "在「\(entry.sourceWorkspace)」中查看", action: #selector(ctxJumpToWs(_:)), keyEquivalent: "")
+                jumpItem.attributedTitle = makeMenuTitle("在「\(entry.sourceWorkspace)」中查看", symbol: "arrow.right.circle")
                 jumpItem.target = self
                 jumpItem.representedObject = (entry.sourceWorkspace, entry.path)
                 menu.addItem(jumpItem)
             }
 
-            let aiItem = NSMenuItem(title: "发送到 AI 分析", action: #selector(ctxSendToAI), keyEquivalent: "")
-            aiItem.attributedTitle = makeMenuTitle("发送到 AI 分析", symbol: "sparkles")
+            let aiItem = NSMenuItem(title: "AI 分析", action: #selector(ctxSendToAI), keyEquivalent: "")
+            aiItem.attributedTitle = makeMenuTitle("AI 分析", symbol: "sparkles")
             aiItem.target = self
             aiItem.representedObject = paths
             menu.addItem(aiItem)
 
             if parent.isWorkspaceMode {
-                let noteItem = NSMenuItem(title: "添加 / 编辑备注...", action: #selector(ctxEditNote), keyEquivalent: "")
-                noteItem.attributedTitle = makeMenuTitle("添加 / 编辑备注...", symbol: "note.text")
+                let noteItem = NSMenuItem(title: "编辑备注…", action: #selector(ctxEditNote), keyEquivalent: "")
+                noteItem.attributedTitle = makeMenuTitle("编辑备注…", symbol: "note.text")
                 noteItem.target = self
                 noteItem.representedObject = paths
                 menu.addItem(noteItem)
 
                 if paths.count == 1, FileManager.default.fileExists(atPath: paths[0]) {
-                    let renameItem = NSMenuItem(title: "重命名磁盘原文件...", action: #selector(ctxRenameFile), keyEquivalent: "\r")
+                    let renameItem = NSMenuItem(title: "重命名原文件…", action: #selector(ctxRenameFile), keyEquivalent: "\r")
                     renameItem.keyEquivalentModifierMask = [.option]
-                    renameItem.attributedTitle = makeMenuTitle("重命名磁盘原文件...", symbol: "pencil")
+                    renameItem.attributedTitle = makeMenuTitle("重命名原文件…", symbol: "pencil")
                     renameItem.target = self
                     renameItem.representedObject = paths[0]
                     menu.addItem(renameItem)
@@ -67,7 +67,7 @@ extension FileTableView.Coordinator {
                 let copyWsMenu = NSMenu()
                 if !parent.isWorkspaceMode {
                     let newWsItem = MenuHelper.item(
-                        "新建工作区并保存...",
+                        "存为新工作区…",
                         symbol: "plus",
                         reserveIconSpace: true,
                         target: self,
@@ -113,16 +113,16 @@ extension FileTableView.Coordinator {
                 menu.addItem(.separator())
             }
 
-            let copyPathItem = NSMenuItem(title: "复制文件路径", action: #selector(ctxCopyPaths), keyEquivalent: "c")
+            let copyPathItem = NSMenuItem(title: "复制路径", action: #selector(ctxCopyPaths), keyEquivalent: "c")
             copyPathItem.keyEquivalentModifierMask = [.command, .shift]
-            copyPathItem.attributedTitle = makeMenuTitle("复制文件路径", symbol: "link")
+            copyPathItem.attributedTitle = makeMenuTitle("复制路径", symbol: "link")
             copyPathItem.target = self
             copyPathItem.representedObject = paths
             menu.addItem(copyPathItem)
 
-            let copyObjItem = NSMenuItem(title: "复制文件对象", action: #selector(ctxCopyFiles), keyEquivalent: "c")
+            let copyObjItem = NSMenuItem(title: "复制文件", action: #selector(ctxCopyFiles), keyEquivalent: "c")
             copyObjItem.keyEquivalentModifierMask = [.command]
-            copyObjItem.attributedTitle = makeMenuTitle("复制文件对象", symbol: "doc.on.clipboard")
+            copyObjItem.attributedTitle = makeMenuTitle("复制文件", symbol: "doc.on.clipboard")
             copyObjItem.target = self
             copyObjItem.representedObject = paths
             menu.addItem(copyObjItem)

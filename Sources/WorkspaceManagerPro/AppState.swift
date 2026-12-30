@@ -29,6 +29,7 @@ final class AppState: ObservableObject {
     var statusBarController: StatusBarController?
     var quickChatController: QuickChatPanelController?
     weak var mainWindow: NSWindow?
+    var preMaximizeFrame: NSRect? = nil
 
     @Published var activeTab: NavTab = .workspaces
     @Published var workspaces: [WorkspaceSummary] = []
@@ -131,6 +132,9 @@ final class AppState: ObservableObject {
             self.settingsInitialPage = 3
             self.showSettingsSheet = true
             self.bringToFront()
+        }
+        self.ai.paletteProvider = { [weak self] in
+            self?.palette ?? ThemePalette.forTheme("light")
         }
         seedDemoIfEmpty()
         refreshTheme()

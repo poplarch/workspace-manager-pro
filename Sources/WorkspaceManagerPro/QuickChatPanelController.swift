@@ -167,10 +167,16 @@ final class QuickChatPanelController: NSObject, NSWindowDelegate {
 
         let screen = p.screen ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let targetW = min(vf.width - 40, CGFloat(max(560, state.ai.config.quickChatWidth)))
-        let desiredExpandedH = CGFloat(max(380, state.ai.config.quickChatHeight))
-        let hasAttachments = !state.ai.quickAttachments.isEmpty
-        let targetH: CGFloat = expanded ? min(vf.height * 0.70, desiredExpandedH) : (hasAttachments ? 218 : 168)
+        let size = QuickChatLayoutPolicy.panelSize(
+            expanded: expanded,
+            hasAttachments: !state.ai.quickAttachments.isEmpty,
+            needsSetupCard: !state.ai.geminiReady && !state.ai.grokReady,
+            desiredWidth: CGFloat(state.ai.config.quickChatWidth),
+            desiredExpandedHeight: CGFloat(state.ai.config.quickChatHeight),
+            visibleScreenSize: vf.size
+        )
+        let targetW = size.width
+        let targetH = size.height
         var frame = p.frame
         let topY = frame.maxY
         frame.size = NSSize(width: targetW, height: targetH)
@@ -257,6 +263,7 @@ struct QuickChatPanelView: View {
         let pal = state.palette
         let readFontSize = max(13.5, state.fontSize)
         let isExpanded = !ai.quickMessages.isEmpty || ai.quickStreaming || ai.quickError != nil
+        let needsSetupCard = !ai.geminiReady && !ai.grokReady
 
         VStack(spacing: 0) {
             // Top bar: Search/Ask input
@@ -268,7 +275,7 @@ struct QuickChatPanelView: View {
                 MultilineChatInputView(
                     text: $ai.quickPrompt,
                     measuredHeight: $local.inputHeight,
-                    placeholder: "快速提问（↩ 发送 · ⇧↩ 换行 · Esc 关闭）",
+                    placeholder: UXDisplayHelpers.quickChatPlaceholder,
                     fontSize: max(14.5, state.fontSize + 0.5),
                     textColorHex: pal.textStrong,
                     placeholderColorHex: pal.textMuted,
@@ -365,7 +372,8 @@ struct QuickChatPanelView: View {
                 .fill(Color(hex: pal.divider))
                 .frame(height: 1)
 
-            // Body: Conversation stream or compact hint
+            // Body: Only shown when expanded (or when AI setup is needed)
+            if isExpanded || needsSetupCard {
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottomTrailing) {
                     ScrollView(.vertical, showsIndicators: true) {
@@ -388,17 +396,24 @@ struct QuickChatPanelView: View {
                         }
 
                         if ai.quickMessages.isEmpty && !ai.quickStreaming && ai.quickError == nil {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("支持连续追问、⌘V 粘贴截图或文件，拖拽边缘可调整窗口大小")
-                                    .font(.system(size: max(12, state.fontSize - 1.5)))
-                                    .foregroundColor(Color(hex: pal.textSec))
-                                if !ai.geminiReady && !ai.grokReady {
-                                    Text("未检测到可用的 ACP CLI 或 API Key，请前往「设置 → AI 与模型」配置。")
-                                        .font(.system(size: max(11.5, state.fontSize - 2)))
-                                        .foregroundColor(Color(hex: pal.danger))
+                            if needsSetupCard {
+                                HStack(spacing: 8) {
+                                    Label("尚未配置可用的 AI 连接", systemImage: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color(hex: pal.danger))
+                                    Spacer()
+                                    Button("前往配置") {
+                                        onClose()
+                                        state.settingsInitialPage = 3
+                                        state.showSettingsSheet = true
+                                    }
+                                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 11.5, height: 24))
                                 }
+                                .padding(10)
+                                .background(Color(hex: pal.dangerBg))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: pal.dangerBorder), lineWidth: 1))
+                                .cornerRadius(8)
                             }
-                            .padding(.top, 2)
                         } else {
                             ForEach(ai.quickMessages) { msg in
                                 Group {
@@ -659,6 +674,7 @@ struct QuickChatPanelView: View {
             Rectangle()
                 .fill(Color(hex: pal.divider))
                 .frame(height: 1)
+            } // end if isExpanded || needsSetupCard
 
             // Footer
             HStack(spacing: 10) {
@@ -701,11 +717,17 @@ struct QuickChatPanelView: View {
                     .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
-                .help(ai.config.provider == .grok ? "开启后 Grok 使用 web_search，关闭则不联网" : "开启后 Gemini 使用 Google 搜索，关闭则不联网")
+                .help("联网搜索开关")
 
                 Spacer()
 
-                if !ai.quickMessages.isEmpty {
+                if ai.quickMessages.isEmpty {
+                    Text("⌘V 粘贴 · ↩ 发送 · Esc 隐藏")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(hex: pal.textMuted))
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
                     Button("清空") {
                         ai.clearQuickChat()
                     }
@@ -734,7 +756,7 @@ struct QuickChatPanelView: View {
             .background(Color(hex: pal.bgCard))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(hex: pal.bgWin))
+        .background(Color(hex: (isExpanded || needsSetupCard) ? pal.bgWin : pal.bgCard))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .stroke(Color(hex: pal.accent), lineWidth: local.isDropTargeted ? 2 : 0)

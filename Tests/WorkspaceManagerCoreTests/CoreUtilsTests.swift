@@ -80,8 +80,8 @@ enum CoreUtilsTests {
         print("  [PASS] theme_schedule")
 
         // 4. Version & History workspace name suggester
-        expectEqual(APP_VERSION, "1.2.10", "APP_VERSION is 1.2.10")
-        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.2.10", "Latest changelog is 1.2.10")
+        expectEqual(APP_VERSION, "1.3.0", "APP_VERSION is 1.3.0")
+        expectEqual(CHANGELOG_ENTRIES.first?.version, "1.3.0", "Latest changelog is 1.3.0")
         let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
         let df = DateFormatter()
         df.dateFormat = "MMdd"

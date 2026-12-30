@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## v1.3.0 (2026-12-30)
+
+- **弹窗系统全面重构**：新增统一 `AppAlertPresenter` 与 `SolidDangerButtonStyle`，彻底替换全部 18 处系统 `NSAlert`，统一采用 macOS 系统设置视觉规范（语义色圆角徽标、实心红色危险按钮、明细卡片与统一底栏）；同步升级编辑备注、存为新工作区、重命名工作区/原文件及「最近删除」弹窗与侧栏入口。
+- **嵌套弹窗排队修复**：新增 `AlertHostPolicy`，沿 `attachedSheet` 链定位最顶层活跃窗口，短弹窗（如单条「最近删除」或折叠态 Quick Chat）改为 `.modalPanel` 置顶居中浮窗即时弹出，彻底解决点击「清空全部」或行内删除按钮延迟/无反应问题。
+- **Antigravity 风格侧栏悬浮卡片**：AI 会话与工作区侧栏升级为右侧悬浮详情卡（冷启动 `280ms`、相邻滑行 `40ms`），加入实时坐标复检、仅可见期 `100ms` 巡检定时器与 `pendingId/activeId` 乱序防竞态；全局 tooltip 延迟 (`NSInitialToolTipDelay`) 提速至 `350ms`。
+- **文件列表与快捷操作打磨**：支持双击表头分隔线自适应列宽并放宽「最近活动 / 大小」列宽上限；修复选中行悬停快捷操作图标白底白字不可见及按钮间滑行消失，确保胶囊始终锚定可视区右边缘内；「仅快捷方式 · N 个文件」与工作区标题同行基线对齐。
+- **菜单、设置与帮助精简**：统一全部右键菜单与顶部菜单栏文案（Unicode `…` 省略号）并展示真实右侧快捷键；按首次使用视角精简重写设置项说明、帮助弹窗及全应用 hover/tooltip。
+- **窗口生命周期与设置增强**：统一 `WindowGeometryPolicy` 尺寸与位置持久化，修复首次启动与钥匙串验证后主窗口未显示问题，支持双击顶栏空白处最大化/还原；Quick Chat 升级为紧凑双行 Spotlight 布局；设置页新增代理连通性测试（`https://www.google.com`）、只读环境变量代理检测填入与 ACP 未登录一键拉起终端登录。
+- **自动化测试门禁**：扩展 `RegressionCoverageTests`（新增嵌套弹窗策略、悬浮卡竞态与巡检、列宽自适应与视口钳位、WCAG 对比度、零 `NSAlert` / 零 `@State` 源码门禁及版本同步校验），并新增 `UXDisplayHelpersTests` 与 `WindowGeometryPolicyTests`，全部 13 组测试套件通过。
+
 ## v1.2.10 (2026-12-30)
 
 - **中文阅读排版全面升级**：引入 TextKit 1 原生可选中跨块排版引擎（`MarkdownProseLayoutEngine` + `SelectableMarkdownProseView`），优化中英混排字距/行高、禁用中文伪斜体、标题上大下小节奏、`740pt` 舒适阅读宽、紧贴字形的圆角行内代码胶囊与无边框左竖条 Callout。

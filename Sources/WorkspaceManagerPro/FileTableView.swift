@@ -80,7 +80,8 @@ struct FileTableView: NSViewRepresentable {
         let table = InteractiveTableView()
         table.coordinator = context.coordinator
         table.style = .inset
-        table.usesAlternatingRowBackgroundColors = true
+        // Disable built-in zebra striping so empty rows below the last file don't paint gray stripes.
+        table.usesAlternatingRowBackgroundColors = false
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = false
         table.allowsColumnResizing = true
@@ -92,10 +93,10 @@ struct FileTableView: NSViewRepresentable {
         table.draggingDestinationFeedbackStyle = .regular
 
         let cols: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, maxWidth: CGFloat?, align: NSTextAlignment, isLast: Bool)] = [
-            ("name", "名称", 290, 180, nil, .left, false),
-            ("size", "大小", 96, 84, 120, .right, false),
-            ("mtime", isWorkspaceMode ? "修改时间" : "最近活动", 168, 152, 200, .left, false),
-            ("path", "路径", 320, 160, nil, .left, true)
+            ("name", "名称", 290, 180, 640, .left, false),
+            ("size", "大小", 96, 84, 160, .right, false),
+            ("mtime", isWorkspaceMode ? "修改时间" : "最近活动", 176, 152, 280, .left, false),
+            ("path", "路径", 320, 160, 1200, .left, true)
         ]
 
         for col in cols {
@@ -131,8 +132,13 @@ struct FileTableView: NSViewRepresentable {
         table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
 
-        let header = table.headerView
-        header?.wantsLayer = true
+        let header = AutoFitTableHeaderView()
+        header.wantsLayer = true
+        let coordinator = context.coordinator
+        header.onDoubleClickDivider = { [weak coordinator] colIndex in
+            coordinator?.autoFitColumn(at: colIndex)
+        }
+        table.headerView = header
 
         scroll.documentView = table
         context.coordinator.tableView = table
@@ -209,6 +215,13 @@ struct FileTableView: NSViewRepresentable {
                     table.scrollRowToVisible(firstRow)
                 }
                 coord.isSyncingSelection = false
+            }
+        }
+        if !isActive {
+            table.clearHoveredRow()
+        } else if appearanceChanged || dataChanged {
+            DispatchQueue.main.async {
+                table.refreshHoverState()
             }
         }
     }

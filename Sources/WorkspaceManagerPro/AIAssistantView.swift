@@ -207,7 +207,7 @@ struct AIAssistantView: View {
                     .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
-                .help(session?.provider == .grok ? "开启后 Grok 使用 web_search，关闭则不联网" : "开启后 Gemini 使用 Google 搜索，关闭则不联网")
+                .help("联网搜索开关")
 
                 Spacer()
 
@@ -228,7 +228,7 @@ struct AIAssistantView: View {
                         .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
-                .help("在当前会话中搜索 (⌘F)")
+                .help("查找正文 (⌘F)")
 
                 Button {
                     local.wideReadingMode.toggle()
@@ -242,19 +242,36 @@ struct AIAssistantView: View {
                         .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
-                .help(local.wideReadingMode ? "切换为居中舒适阅读宽度 (740px)" : "切换为全宽显示")
+                .help(local.wideReadingMode ? "切换为居中阅读" : "切换为全宽阅读")
 
-                Button("快捷浮窗") {
+                Button {
                     state.quickChatController?.toggle()
+                } label: {
+                    Label("浮窗", systemImage: "macwindow.on.rectangle")
                 }
                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11.5, state.fontSize - 2), height: 26))
-                .help("打开独立 Quick Chat 浮窗 (\(ai.config.quickChatHotkey))")
+                .help("快捷提问浮窗 (\(ai.config.quickChatHotkey))")
 
                 if let s = session, !s.messages.isEmpty {
-                    Button("清空") {
-                        ai.clearCurrentSessionMessages()
+                    Menu {
+                        Button(role: .destructive) {
+                            ai.clearCurrentSessionMessages()
+                        } label: {
+                            Label("清空当前对话", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(hex: pal.textSec))
+                            .frame(width: 26, height: 26)
+                            .background(Color(hex: pal.bgElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                            .cornerRadius(6)
                     }
-                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: max(11.5, state.fontSize - 2), height: 26))
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("更多操作")
                 }
             }
             .padding(.horizontal, 14)
@@ -539,7 +556,7 @@ struct AIAssistantView: View {
                                         .onHover { hovering in
                                             local.hoveredJumpButton = hovering ? "bottom" : (local.hoveredJumpButton == "bottom" ? nil : local.hoveredJumpButton)
                                         }
-                                        .help(needsResumeFollow ? "回到底部并恢复跟随生成" : "回到底部")
+                                        .help(needsResumeFollow ? "回到底部并继续跟随" : "回到底部")
                                     }
                                 }
                             }
@@ -816,7 +833,7 @@ struct AIAssistantView: View {
                             .foregroundColor(Color(hex: pal.textMuted))
                     }
                     .buttonStyle(.plain)
-                    .help("清空搜索词")
+                    .help("清空")
                 }
             }
             .padding(.horizontal, 10)
@@ -863,7 +880,7 @@ struct AIAssistantView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(matches.isEmpty)
-                .help("下一个匹配 (Enter)")
+                .help("下一个匹配 (↩)")
             }
 
             Button {

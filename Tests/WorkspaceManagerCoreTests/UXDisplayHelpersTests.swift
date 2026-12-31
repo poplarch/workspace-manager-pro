@@ -121,5 +121,19 @@ enum UXDisplayHelpersTests {
             }
         }
         print("  [PASS] ux_all_changelog_entries_parseable")
+
+        // 10. Collapsible Changelog progressive-disclosure policy (future-proof for long histories)
+        let fakeEntries = (1...18).map { ChangelogEntry(version: "1.\($0).0", date: "2026-12-\(String(format: "%02d", min(28, $0)))", items: ["item"]) }.reversed().map { $0 }
+        let defaultIds = ChangelogCollapsePolicy.defaultExpandedIds(for: fakeEntries)
+        expectEqual(defaultIds, Set(["1.18.0", "1.17.0"]), "expands only latest 2 versions by default")
+        expectEqual(ChangelogCollapsePolicy.visibleEntries(from: fakeEntries, showAll: false).count, 12, "caps initial visible list at 12")
+        expectEqual(ChangelogCollapsePolicy.hiddenOlderCount(totalCount: 18, showAll: false), 6, "reports 6 hidden older versions")
+        expectEqual(ChangelogCollapsePolicy.visibleEntries(from: fakeEntries, showAll: true).count, 18, "shows all versions when expanded")
+        expectEqual(ChangelogCollapsePolicy.hiddenOlderCount(totalCount: 18, showAll: true), 0, "zero hidden when showing all")
+        expect(ChangelogCollapsePolicy.shouldShowExpandAllToggle(totalCount: 18), "shows toggle when > 2 versions")
+        expect(!ChangelogCollapsePolicy.shouldShowExpandAllToggle(totalCount: 2), "hides toggle when <= 2 versions")
+        expect(!ChangelogCollapsePolicy.allExpanded(entries: fakeEntries, expandedIds: defaultIds), "default subset is not allExpanded")
+        expect(ChangelogCollapsePolicy.allExpanded(entries: fakeEntries, expandedIds: Set(fakeEntries.map(\.id))), "full set is allExpanded")
+        print("  [PASS] ux_changelog_collapse_policy")
     }
 }

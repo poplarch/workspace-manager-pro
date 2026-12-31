@@ -154,12 +154,48 @@ struct HelpDialogView: View {
     }
 }
 
+private final class ChangelogViewState: ObservableObject {
+    @Published var expandedIds: Set<String> = ChangelogCollapsePolicy.defaultExpandedIds(for: CHANGELOG_ENTRIES)
+    @Published var showAllVersions: Bool = false
+
+    func toggle(_ id: String) {
+        if expandedIds.contains(id) {
+            expandedIds.remove(id)
+        } else {
+            expandedIds.insert(id)
+        }
+    }
+
+    func toggleAll(for entries: [ChangelogEntry]) {
+        if ChangelogCollapsePolicy.allExpanded(entries: entries, expandedIds: expandedIds) {
+            expandedIds = ChangelogCollapsePolicy.defaultExpandedIds(for: CHANGELOG_ENTRIES)
+        } else {
+            showAllVersions = true
+            expandedIds = Set(CHANGELOG_ENTRIES.map(\.id))
+        }
+    }
+}
+
 struct ChangelogDialogView: View {
     @ObservedObject var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var viewState = ChangelogViewState()
 
     var body: some View {
         let pal = state.palette
+        let visibleEntries = ChangelogCollapsePolicy.visibleEntries(
+            from: CHANGELOG_ENTRIES,
+            showAll: viewState.showAllVersions
+        )
+        let hiddenOlder = ChangelogCollapsePolicy.hiddenOlderCount(
+            totalCount: CHANGELOG_ENTRIES.count,
+            showAll: viewState.showAllVersions
+        )
+        let isAllExpanded = ChangelogCollapsePolicy.allExpanded(
+            entries: visibleEntries,
+            expandedIds: viewState.expandedIds
+        )
+
         VStack(spacing: 0) {
             // Header (matches SettingsDialogView / UpdateDialogView)
             HStack(spacing: 12) {
@@ -174,54 +210,114 @@ struct ChangelogDialogView: View {
                     Text("更新日志")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Color(hex: pal.textStrong))
-                    Text("工作区管理器 Pro · 当前版本 v\(APP_VERSION)")
-                        .font(.system(size: 12))
+                    Text("工作区管理器 Pro · v\(APP_VERSION) · 共 \(CHANGELOG_ENTRIES.count) 个版本")
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(Color(hex: pal.textSec))
                 }
                 Spacer()
+                if ChangelogCollapsePolicy.shouldShowExpandAllToggle(totalCount: CHANGELOG_ENTRIES.count) {
+                    Button(isAllExpanded ? "仅看最新" : "全部展开") {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            viewState.toggleAll(for: visibleEntries)
+                        }
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 20)
             .padding(.bottom, 14)
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(CHANGELOG_ENTRIES.enumerated()), id: \.element.id) { idx, entry in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 8) {
-                                Text("v\(entry.version)")
-                                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(Color(hex: pal.textStrong))
-                                if idx == 0 {
-                                    Text("当前")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: pal.isDark ? "#34D399" : "#059669"))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1.5)
-                                        .background(Color(hex: pal.isDark ? "#064E3B" : "#ECFDF5"))
-                                        .cornerRadius(4)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { idx, entry in
+                        let isExpanded = viewState.expandedIds.contains(entry.id)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    viewState.toggle(entry.id)
                                 }
-                                Spacer()
-                                Text(entry.date)
-                                    .font(.system(size: 11.5).monospacedDigit())
-                                    .foregroundStyle(Color(hex: pal.textMuted))
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(Color(hex: pal.textMuted))
+                                        .frame(width: 12, alignment: .center)
+                                    Text("v\(entry.version)")
+                                        .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(Color(hex: pal.textStrong))
+                                    if idx == 0 {
+                                        Text("当前")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(Color(hex: pal.isDark ? "#34D399" : "#059669"))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Color(hex: pal.isDark ? "#064E3B" : "#ECFDF5"))
+                                            .cornerRadius(4)
+                                    }
+                                    if !isExpanded {
+                                        Text("\(entry.items.count) 项更新")
+                                            .font(.system(size: 11).monospacedDigit())
+                                            .foregroundStyle(Color(hex: pal.textMuted))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Color(hex: pal.bgWin))
+                                            .cornerRadius(4)
+                                    }
+                                    Spacer()
+                                    Text(entry.date)
+                                        .font(.system(size: 11.5).monospacedDigit())
+                                        .foregroundStyle(Color(hex: pal.textMuted))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, isExpanded ? 11 : 10)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
 
-                            Rectangle()
-                                .fill(Color(hex: pal.divider))
-                                .frame(height: 1)
+                            if isExpanded {
+                                Rectangle()
+                                    .fill(Color(hex: pal.divider))
+                                    .frame(height: 1)
+                                    .padding(.horizontal, 14)
 
-                            VStack(alignment: .leading, spacing: 7) {
-                                ForEach(entry.items, id: \.self) { item in
-                                    changelogItemRow(item, pal: pal)
+                                VStack(alignment: .leading, spacing: 7) {
+                                    ForEach(entry.items, id: \.self) { item in
+                                        changelogItemRow(item, pal: pal)
+                                    }
                                 }
+                                .padding(.horizontal, 14)
+                                .padding(.top, 10)
+                                .padding(.bottom, 13)
                             }
                         }
-                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color(hex: pal.bgCard))
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
                         .cornerRadius(10)
+                    }
+
+                    if hiddenOlder > 0 {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                viewState.showAllVersions = true
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 11.5))
+                                Text("展开更早的 \(hiddenOlder) 个版本")
+                                    .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                            }
+                            .foregroundStyle(Color(hex: pal.textSec))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Color(hex: pal.bgCard))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+                            .cornerRadius(10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -240,6 +336,7 @@ struct ChangelogDialogView: View {
                 Spacer()
                 Button("关闭") { dismiss() }
                     .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)

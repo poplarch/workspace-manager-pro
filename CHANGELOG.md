@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v1.3.1 (2026-12-31)
+
+- **冷启动图表会话自动滚动修复**：引入 `SessionScrollPolicy.nextRestoreExpiryDelay` 滑动空闲窗口（底部锚点空闲 `1.8s` / 硬上限 `6.0s`），解决冷启动 Mermaid / KaTeX 渲染撑高文档后未能自动贴底的问题；任意用户滚轮操作即立即释放。
+- **更新日志支持折叠浏览**：新增 `ChangelogCollapsePolicy`，默认展开最新 2 个版本，更早版本折叠为单行摘要（显示条目数与日期），顶部提供「全部展开 / 仅看最新」切换，超过 12 个版本自动收纳至「展开更早的版本」，并支持 `Esc` 关闭。
+- **自动化测试扩展**：新增 `scroll_sliding_bottom_anchor_grace` 与 `ux_changelog_collapse_policy`，全部 13 组测试套件通过。
+
 ## v1.3.0 (2026-12-30)
 
 - **弹窗系统全面重构**：新增统一 `AppAlertPresenter` 与 `SolidDangerButtonStyle`，彻底替换全部 18 处系统 `NSAlert`，统一采用 macOS 系统设置视觉规范（语义色圆角徽标、实心红色危险按钮、明细卡片与统一底栏）；同步升级编辑备注、存为新工作区、重命名工作区/原文件及「最近删除」弹窗与侧栏入口。

@@ -39,6 +39,7 @@ final class AIAssistantLocalState: ObservableObject {
     var pendingBottomAnchorSessionId: UUID? = nil
     var pendingRestoreSessionId: UUID? = nil
     var pendingRestoreAction: SessionScrollRestoreAction? = nil
+    var pendingRestoreStartedAt: TimeInterval = 0
     var pendingAnchorExpireWorkItem: DispatchWorkItem? = nil
     var lastRenderedSessionId: UUID? = nil
     var lastMessageCount: Int = 0
@@ -407,6 +408,14 @@ struct AIAssistantView: View {
                                         return
                                     }
                                     applyPendingRestoreIfNeeded(on: sv, fallbackProxy: proxy)
+                                    DispatchQueue.main.async {
+                                        guard local.pendingRestoreSessionId == sid || local.pendingBottomAnchorSessionId == sid,
+                                              let activeSV = local.activeScrollView else { return }
+                                        applyPendingRestoreIfNeeded(on: activeSV, fallbackProxy: proxy)
+                                    }
+                                    // Extend idle grace window within hard cap so chained Mermaid/KaTeX renders stay pinned.
+                                    let isBottom = (local.pendingRestoreAction == .scrollToBottom) || (local.pendingBottomAnchorSessionId == sid)
+                                    schedulePendingRestoreExpiry(sessionId: sid, isBottomAnchor: isBottom)
                                 },
                                 onScrollChangedWithView: { sv, y, atBottom in
                                     guard sv === local.activeScrollView else { return }
@@ -760,6 +769,7 @@ struct AIAssistantView: View {
         local.isRestoringScroll = true
         local.pendingRestoreSessionId = sid
         local.pendingRestoreAction = action
+        local.pendingRestoreStartedAt = Date().timeIntervalSince1970
         local.pendingBottomAnchorSessionId = (action == .scrollToBottom) ? sid : nil
         if local.autoScrollEnabled { local.autoScrollEnabled = false }
 
@@ -773,6 +783,16 @@ struct AIAssistantView: View {
             }
         }
 
+        schedulePendingRestoreExpiry(sessionId: sid, isBottomAnchor: action == .scrollToBottom)
+    }
+
+    private func schedulePendingRestoreExpiry(sessionId sid: UUID, isBottomAnchor: Bool) {
+        local.pendingAnchorExpireWorkItem?.cancel()
+        let elapsed = Date().timeIntervalSince1970 - local.pendingRestoreStartedAt
+        guard let delay = SessionScrollPolicy.nextRestoreExpiryDelay(elapsed: elapsed, isBottomAnchor: isBottomAnchor) else {
+            finishPendingRestore(sessionId: sid)
+            return
+        }
         let expireWork = DispatchWorkItem { [weak local] in
             guard let local, local.pendingRestoreSessionId == sid else { return }
             if let sv = local.activeScrollView, let doc = sv.documentView {
@@ -799,7 +819,15 @@ struct AIAssistantView: View {
             local.isRestoringScroll = false
         }
         local.pendingAnchorExpireWorkItem = expireWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: expireWork)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: expireWork)
+    }
+
+    private func finishPendingRestore(sessionId sid: UUID) {
+        guard local.pendingRestoreSessionId == sid else { return }
+        local.pendingRestoreSessionId = nil
+        local.pendingRestoreAction = nil
+        local.pendingBottomAnchorSessionId = nil
+        local.isRestoringScroll = false
     }
 
     @ViewBuilder

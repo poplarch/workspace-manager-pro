@@ -103,5 +103,15 @@ enum SessionScrollPolicyTests {
         expectEqual(SessionScrollPolicy.restoreAction(for: memory[sessionA]), .scrollToBottom, "A resets to bottom after restart")
         expectEqual(SessionScrollPolicy.restoreAction(for: memory[sessionB]), .scrollToBottom, "B resets to bottom after restart")
         print("  [PASS] scroll_switch_and_restart_lifecycle")
+
+        // 6. Sliding bottom-anchor grace handles cold-start multi-diagram waves up to hard cap
+        expectEqual(SessionScrollPolicy.nextRestoreExpiryDelay(elapsed: 0.0, isBottomAnchor: true), 1.8, "initial bottom grace covers slow first render")
+        expectEqual(SessionScrollPolicy.nextRestoreExpiryDelay(elapsed: 1.5, isBottomAnchor: true), 1.8, "late diagram at 1.5s extends idle grace")
+        let nearCap = SessionScrollPolicy.nextRestoreExpiryDelay(elapsed: 5.2, isBottomAnchor: true) ?? -1
+        expect(abs(nearCap - 0.8) < 0.001, "clamps grace to remaining hard cap (got \(nearCap))")
+        expectEqual(SessionScrollPolicy.nextRestoreExpiryDelay(elapsed: 6.0, isBottomAnchor: true), nil, "expires cleanly at 6.0s hard cap")
+        expectEqual(SessionScrollPolicy.nextRestoreExpiryDelay(elapsed: 0.0, isBottomAnchor: false), 0.9, "offset restore uses tighter grace")
+        expectEqual(SessionScrollPolicy.nextRestoreExpiryDelay(elapsed: 2.5, isBottomAnchor: false), nil, "offset restore expires at 2.5s cap")
+        print("  [PASS] scroll_sliding_bottom_anchor_grace")
     }
 }

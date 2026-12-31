@@ -60,4 +60,24 @@ public enum SessionScrollPolicy {
     ) -> Bool {
         matchesActiveScrollView && !isRestoring && !hasPendingRestore
     }
+
+    public static let bottomIdleGraceSeconds: TimeInterval = 1.8
+    public static let bottomMaxGraceSeconds: TimeInterval = 6.0
+    public static let offsetIdleGraceSeconds: TimeInterval = 0.9
+    public static let offsetMaxGraceSeconds: TimeInterval = 2.5
+
+    /// Computes how much longer the pending scroll anchor should stay alive after initial mount
+    /// or a late layout growth event (e.g. cold-start Mermaid/KaTeX rendering).
+    /// Returns `nil` once the hard cap is reached so the anchor always expires deterministically.
+    public static func nextRestoreExpiryDelay(
+        elapsed: TimeInterval,
+        isBottomAnchor: Bool
+    ) -> TimeInterval? {
+        let safeElapsed = max(0, elapsed.isFinite ? elapsed : 0)
+        let idle = isBottomAnchor ? bottomIdleGraceSeconds : offsetIdleGraceSeconds
+        let cap = isBottomAnchor ? bottomMaxGraceSeconds : offsetMaxGraceSeconds
+        let remaining = cap - safeElapsed
+        guard remaining > 0.01 else { return nil }
+        return min(idle, remaining)
+    }
 }

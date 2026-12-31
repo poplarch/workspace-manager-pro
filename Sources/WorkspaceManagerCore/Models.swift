@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.3.0"
+public let APP_VERSION = "1.3.1"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,15 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.3.1",
+        date: "2026-12-31",
+        items: [
+            "冷启动图表会话自动滚动修复：将底部锚点由固定 0.75s 改为滑动空闲窗口（空闲 1.8s / 上限 6.0s），确保冷启动 Mermaid / KaTeX 渲染完成后仍稳稳停在最底部；用户任意滚动即立即解除。",
+            "更新日志支持折叠浏览：默认展开最新 2 个版本，历史版本折叠为单行摘要（显示更新条数与日期），支持「全部展开 / 仅看最新」、超 12 个版本时渐进式「展开更早的版本」与 `Esc` 关闭。",
+            "自动化测试扩展：新增 `scroll_sliding_bottom_anchor_grace` 与 `ux_changelog_collapse_policy`，全部 13 组测试套件与发布门禁通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.3.0",
         date: "2026-12-30",

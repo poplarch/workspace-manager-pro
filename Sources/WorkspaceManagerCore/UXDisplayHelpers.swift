@@ -145,3 +145,34 @@ public enum UXDisplayHelpers {
         return nil
     }
 }
+
+/// Progressive-disclosure policy for the in-app Changelog sheet so long release histories
+/// remain crisp and scannable: latest 2 releases open by default, older releases collapse
+/// into single-line headers, and entries beyond `initialVisibleCount` stay tucked behind
+/// a "show older releases" button.
+public enum ChangelogCollapsePolicy {
+    public static let defaultExpandedCount: Int = 2
+    public static let initialVisibleCount: Int = 12
+
+    public static func defaultExpandedIds(for entries: [ChangelogEntry]) -> Set<String> {
+        Set(entries.prefix(defaultExpandedCount).map(\.id))
+    }
+
+    public static func visibleEntries(from entries: [ChangelogEntry], showAll: Bool) -> [ChangelogEntry] {
+        showAll ? entries : Array(entries.prefix(initialVisibleCount))
+    }
+
+    public static func hiddenOlderCount(totalCount: Int, showAll: Bool) -> Int {
+        guard !showAll else { return 0 }
+        return max(0, totalCount - initialVisibleCount)
+    }
+
+    public static func shouldShowExpandAllToggle(totalCount: Int) -> Bool {
+        totalCount > defaultExpandedCount
+    }
+
+    public static func allExpanded(entries: [ChangelogEntry], expandedIds: Set<String>) -> Bool {
+        guard !entries.isEmpty else { return false }
+        return entries.allSatisfy { expandedIds.contains($0.id) }
+    }
+}

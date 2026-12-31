@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 邮件反馈（无需 GitHub 账号）
+    url: mailto:poplarch@gmail.com
+    about: 发送问题描述与脱敏诊断信息至 poplarch@gmail.com

@@ -364,6 +364,22 @@ struct SettingsDialogView: View {
                 }
                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
             }
+
+            rowDivider(pal: pal)
+
+            settingRow(
+                title: "反馈与建议",
+                desc: "跳转 GitHub Issue 或发送邮件（\(FeedbackHelper.fallbackEmail)）",
+                pal: pal
+            ) {
+                Button("反馈问题…") {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        state.showFeedbackSheet = true
+                    }
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+            }
         }
     }
 

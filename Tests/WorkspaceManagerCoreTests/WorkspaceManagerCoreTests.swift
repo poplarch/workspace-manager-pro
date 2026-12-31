@@ -49,6 +49,9 @@ struct TestRunner {
         print("Running SessionExportTests...")
         try SessionExportTests.run()
 
-        print("ALL 15 TEST SUITES PASSED!")
+        print("Running FeedbackHelperTests...")
+        try FeedbackHelperTests.run()
+
+        print("ALL 16 TEST SUITES PASSED!")
     }
 }

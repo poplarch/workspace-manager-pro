@@ -215,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self = self, let state = self.appState else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let noModalOpen = !state.showSettingsSheet && !state.showHelpSheet && !state.showChangelogSheet
+            let noModalOpen = !state.showSettingsSheet && !state.showHelpSheet && !state.showChangelogSheet && !state.showFeedbackSheet
                 && state.noteEditorTargetPaths == nil && !state.saveHistorySheetActive
                 && state.renameWorkspaceTarget == nil && state.inlineEditingWorkspaceName == nil && state.renameDiskFileTarget == nil
             if mods == .command && NSApp.isActive && noModalOpen {
@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return nil
             }
             // Up / Down / Return in workspace sidebar (when focus is not in file table or text field)
-            let noModalOpen = !state.showSettingsSheet && !state.showHelpSheet && !state.showChangelogSheet
+            let noModalOpen = !state.showSettingsSheet && !state.showHelpSheet && !state.showChangelogSheet && !state.showFeedbackSheet
                 && state.noteEditorTargetPaths == nil && !state.saveHistorySheetActive
                 && state.renameWorkspaceTarget == nil && state.inlineEditingWorkspaceName == nil && state.renameDiskFileTarget == nil
             if noModalOpen && state.activeTab == .workspaces && state.wsSidebarVisible {
@@ -583,6 +583,12 @@ struct WorkspaceManagerMacApp: App {
 
                 Button("更新日志") {
                     state.showChangelogSheet = true
+                }
+
+                Divider()
+
+                Button("反馈问题…") {
+                    state.showFeedbackSheet = true
                 }
             }
         }

@@ -75,6 +75,7 @@ final class AppState: ObservableObject {
     @Published var settingsInitialPage: Int? = nil
     @Published var showHelpSheet: Bool = false
     @Published var showChangelogSheet: Bool = false
+    @Published var showFeedbackSheet: Bool = false
     @Published var noteEditorTargetPaths: [String]? = nil
     @Published var noteEditorInitialText: String = ""
     @Published var saveHistorySheetActive: Bool = false

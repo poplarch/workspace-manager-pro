@@ -196,6 +196,7 @@ extension AppState {
         if showSettingsSheet { showSettingsSheet = false; return }
         if showHelpSheet { showHelpSheet = false; return }
         if showChangelogSheet { showChangelogSheet = false; return }
+        if showFeedbackSheet { showFeedbackSheet = false; return }
         if noteEditorTargetPaths != nil { noteEditorTargetPaths = nil; return }
         if saveHistorySheetActive { saveHistorySheetActive = false; return }
         if renameWorkspaceTarget != nil { renameWorkspaceTarget = nil; return }

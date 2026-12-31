@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v1.3.6 (2026-12-31)
+
+- **新增用户反馈渠道（GitHub Issue + 邮件兜底）**：在「设置 → 通用 → 反馈问题…」、帮助弹窗页脚与顶部菜单栏「帮助 → 反馈问题…」提供统一反馈弹窗（采用先关闭当前弹窗再打开，避免嵌套 sheet），支持 `Bug 反馈`（`bug` 标签）与 `功能建议`（`enhancement` 标签）预填并一键跳转 GitHub Issue，同时提供 `poplarch@gmail.com` 邮件反馈与「复制诊断信息」。
+- **脱敏诊断与安全截断**：新增 `FeedbackHelper`（SwiftUI 无依赖），环境信息仅包含版本、macOS 版本、芯片架构、AI 通道枚举、主题与日志级别，并自动脱敏本地路径、URL、Key/Token 及代理凭据；URL 限制在 `3500` 字符内（超长时优先保留诊断尾部），且不传 `template=` 确保 GitHub 网页稳定预填正文。
+- **GitHub Issue 表单模板与第 16 组测试套件**：新增 `.github/ISSUE_TEMPLATE/bug_report.yml`、`feature_request.yml`、`config.yml`（保留 `blank_issues_enabled: true` 并附邮件入口）以及 `FeedbackHelperTests`，全部 16 组测试套件通过。
+
 ## v1.3.5 (2026-12-31)
 
 - **Markdown 列表续行解析与悬挂对齐修复**：支持 CommonMark 缩进续行（有序、无序、任务列表及松散续段），遇到嵌套列表、引用、代码块、分割线、标题、表格、独立图片/媒体或顶格段落时正确断开，并继续提取续行媒体链接；渲染端通过 `appendListBlock` 让续行正文与列表标题首字严格左对齐（去除多余前导空格），保留 `3pt` 微间距（松散续段 `6pt`），复制保持标准 `\n`，导出 HTML/PDF 同步消除残留空格。

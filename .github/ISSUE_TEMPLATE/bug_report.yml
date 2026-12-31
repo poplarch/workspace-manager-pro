@@ -1,0 +1,31 @@
+name: Bug 反馈
+description: 报告功能异常、崩溃或显示问题
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量补充复现步骤与截图。**请勿粘贴 API Key、令牌或隐私文件路径。**
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 简述遇到的问题、预期行为与实际表现
+      placeholder: |
+        1. 点击……
+        2. 预期……
+        3. 实际……
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境信息
+      description: 可在应用「设置 → 通用 → 反馈问题」点击「复制诊断信息」后粘贴
+      placeholder: |
+        - 应用版本：v1.3.5
+        - 系统版本：macOS 15.x
+        - 芯片架构：arm64 / x86_64
+        - AI 通道：Gemini ACP / Gemini API / Grok
+    validations:
+      required: false

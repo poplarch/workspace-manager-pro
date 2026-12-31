@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.3.5"
+public let APP_VERSION = "1.3.6"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,15 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.3.6",
+        date: "2026-12-31",
+        items: [
+            "新增用户反馈渠道（GitHub Issue + 邮件兜底）：在「设置 → 通用 → 反馈问题…」、帮助弹窗页脚与菜单栏「帮助 → 反馈问题…」统一接入反馈弹窗，支持切换 `Bug 反馈` / `功能建议`、一键预填并打开 GitHub Issue，同时提供 `mailto:poplarch@gmail.com` 邮件兜底。",
+            "脱敏诊断信息与超长截断保护：默认附带并可预览脱敏环境摘要（版本、macOS 版本、架构、AI 通道、主题与日志级别），自动过滤本地路径、URL、Key/Token 与代理凭据；URL 超长时二分截断正文并保留诊断尾部，不传 `template=` 确保 GitHub 稳定预填。",
+            "补齐仓库 Issue 表单模板与测试套件：新增 `.github/ISSUE_TEMPLATE/`（`bug_report.yml`、`feature_request.yml`、`config.yml`）与第 16 组测试套件 `FeedbackHelperTests`，全部 16 组测试套件通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.3.5",
         date: "2026-12-31",

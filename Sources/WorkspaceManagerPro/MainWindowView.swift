@@ -159,6 +159,9 @@ struct MainWindowView: View {
         .sheet(isPresented: $state.showChangelogSheet) {
             ChangelogDialogView(state: state)
         }
+        .sheet(isPresented: $state.showFeedbackSheet) {
+            FeedbackDialogView(state: state)
+        }
         .sheet(isPresented: $updater.showUpdateSheet) {
             UpdateDialogView(state: state, updater: updater)
         }

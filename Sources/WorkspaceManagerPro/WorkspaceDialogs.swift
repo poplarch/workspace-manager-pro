@@ -100,6 +100,14 @@ struct HelpDialogView: View {
                     }
                 }
                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+
+                Button("反馈问题…") {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        state.showFeedbackSheet = true
+                    }
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
                 Spacer()
                 Button("关闭") { dismiss() }
                     .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))

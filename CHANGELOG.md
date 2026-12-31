@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v1.3.5 (2026-12-31)
+
+- **Markdown 列表续行解析与悬挂对齐修复**：支持 CommonMark 缩进续行（有序、无序、任务列表及松散续段），遇到嵌套列表、引用、代码块、分割线、标题、表格、独立图片/媒体或顶格段落时正确断开，并继续提取续行媒体链接；渲染端通过 `appendListBlock` 让续行正文与列表标题首字严格左对齐（去除多余前导空格），保留 `3pt` 微间距（松散续段 `6pt`），复制保持标准 `\n`，导出 HTML/PDF 同步消除残留空格。
+- **侧边栏悬停预览卡片稳定性修复**：将 `NSWindow.didResignKeyNotification` 与 `willCloseNotification` 过滤至当前宿主窗口 `windowNumber`，防止后台离屏渲染窗口或弹窗误关悬停卡片；`NSTrackingArea` 新增 `.mouseMoved` 追踪与自动恢复逻辑，确保滚动、点击或键盘切换后轻移鼠标即可稳定弹出。
+- **TDD 测试覆盖扩展**：新增 `list_item_continuation_parsing`、`prose_list_continuation_hanging_indent` 并扩展 `regression_hover_preview_policy`，全部 15 组测试套件通过。
+
 ## v1.3.4 (2026-12-31)
 
 - **会话完整导出为 Markdown 与分页 A4 PDF（不含思考过程）**：在左侧会话右键菜单与聊天区右上角 `…` 菜单新增「导出为 Markdown…」与「导出为 PDF…」；默认仅导出附件文件名与大小（不泄露本地绝对路径），过滤危险 URL 协议。

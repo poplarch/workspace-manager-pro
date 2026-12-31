@@ -295,6 +295,17 @@ enum RegressionCoverageTests {
         expect(!HoverPreviewPolicy.shouldScheduleHide(isVisible: true, activeId: "row3", pendingId: "row4", exitingId: "row3"), "exit on row3 does not flash-hide while row4 is pending")
         expect(!HoverPreviewPolicy.shouldScheduleHide(isVisible: true, activeId: "row4", pendingId: nil, exitingId: "row3"), "late exit on row3 does not hide active row4")
         expect(HoverPreviewPolicy.shouldScheduleHide(isVisible: true, activeId: "row4", pendingId: nil, exitingId: "row4"), "exit on active row4 schedules hide")
+
+        // Unrelated/offscreen windows closing or resigning key must NOT kill the main window's hover card
+        expect(!HoverPreviewPolicy.shouldDismissForWindowEvent(activeHostId: 100, eventWindowId: 205), "worker/popover window event ignored")
+        expect(!HoverPreviewPolicy.shouldDismissForWindowEvent(activeHostId: nil, eventWindowId: 100), "no-op when no active host window")
+        expect(HoverPreviewPolicy.shouldDismissForWindowEvent(activeHostId: 100, eventWindowId: 100), "host window resign/close dismisses card")
+
+        // Pointer movement inside a row recovers missed mouseEntered after scroll/click/focus bounce
+        expect(HoverPreviewPolicy.shouldTriggerOnMouseMove(isVisible: false, activeId: nil, pendingId: nil, hoveredId: "row2"), "recovers hover when hidden and not pending")
+        expect(!HoverPreviewPolicy.shouldTriggerOnMouseMove(isVisible: false, activeId: nil, pendingId: "row2", hoveredId: "row2"), "does not re-queue already pending row on move")
+        expect(!HoverPreviewPolicy.shouldTriggerOnMouseMove(isVisible: true, activeId: "row2", pendingId: nil, hoveredId: "row2"), "does not spam already visible row on move")
+        expect(HoverPreviewPolicy.shouldTriggerOnMouseMove(isVisible: true, activeId: "row1", pendingId: nil, hoveredId: "row2"), "switches card when moving onto another row")
         print("  [PASS] regression_hover_preview_policy")
 
         // 11. TableColumnAutoFitPolicy divider hit-testing & clamping

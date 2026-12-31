@@ -498,7 +498,7 @@ public enum MarkdownParser {
             }
 
             // Divider --- or *** or ___
-            if (trimmed.count >= 3 && (trimmed.allSatisfy { $0 == "-" } || trimmed.allSatisfy { $0 == "*" } || trimmed.allSatisfy { $0 == "_" })) {
+            if isDividerLine(trimmed) {
                 blocks.append(.divider(id: makeId()))
                 i += 1
                 continue
@@ -548,21 +548,35 @@ public enum MarkdownParser {
 
             // GFM Task item (- [ ] / - [x])
             if let (checked, content, indent) = parseTaskItem(line) {
-                blocks.append(.taskItem(id: makeId(), checked: checked, text: content, indent: indent))
-                for media in MediaLinkParser.extractAll(from: content) {
+                let baseCols = leadingIndentColumns(line)
+                let (continuation, nextIdx) = collectListContinuationLines(
+                    lines: lines,
+                    startIndex: i + 1,
+                    baseColumns: baseCols
+                )
+                let fullContent = continuation.isEmpty ? content : ([content] + continuation).joined(separator: "\n")
+                blocks.append(.taskItem(id: makeId(), checked: checked, text: fullContent, indent: indent))
+                for media in MediaLinkParser.extractAll(from: fullContent) {
                     blocks.append(.media(id: makeId(), media: media))
                 }
-                i += 1
+                i = nextIdx
                 continue
             }
 
             // List item (-, *, +, or 1.)
             if let (marker, content, indent) = parseListItem(line) {
-                blocks.append(.listItem(id: makeId(), marker: marker, text: content, indent: indent))
-                for media in MediaLinkParser.extractAll(from: content) {
+                let baseCols = leadingIndentColumns(line)
+                let (continuation, nextIdx) = collectListContinuationLines(
+                    lines: lines,
+                    startIndex: i + 1,
+                    baseColumns: baseCols
+                )
+                let fullContent = continuation.isEmpty ? content : ([content] + continuation).joined(separator: "\n")
+                blocks.append(.listItem(id: makeId(), marker: marker, text: fullContent, indent: indent))
+                for media in MediaLinkParser.extractAll(from: fullContent) {
                     blocks.append(.media(id: makeId(), media: media))
                 }
-                i += 1
+                i = nextIdx
                 continue
             }
 
@@ -606,6 +620,87 @@ public enum MarkdownParser {
         }
 
         return ParsedMarkdownDocument(blocks: blocks, footnotes: footnotes)
+    }
+
+    private static func isDividerLine(_ trimmed: String) -> Bool {
+        trimmed.count >= 3 && (trimmed.allSatisfy { $0 == "-" } || trimmed.allSatisfy { $0 == "*" } || trimmed.allSatisfy { $0 == "_" })
+    }
+
+    private static func leadingIndentColumns(_ line: String) -> Int {
+        var cols = 0
+        for ch in line {
+            if ch == " " {
+                cols += 1
+            } else if ch == "\t" {
+                cols += 4 - (cols % 4)
+            } else {
+                break
+            }
+        }
+        return cols
+    }
+
+    private static func isListContinuationBoundary(
+        line: String,
+        trimmed: String,
+        lines: [String],
+        index: Int
+    ) -> Bool {
+        if trimmed.hasPrefix("```") || trimmed.hasPrefix(">")
+            || trimmed.hasPrefix("$$") || trimmed.hasPrefix("\\[")
+            || trimmed.lowercased().hasPrefix("<details")
+            || isDividerLine(trimmed)
+            || parseFootnoteDefinition(trimmed) != nil
+            || parseHeading(trimmed) != nil
+            || parseTaskItem(line) != nil
+            || parseListItem(line) != nil
+            || parseStandaloneImage(trimmed) != nil
+            || parseStandaloneMedia(trimmed) != nil
+            || (trimmed.contains("|") && index + 1 < lines.count && isTableSeparator(lines[index + 1])) {
+            return true
+        }
+        return false
+    }
+
+    private static func collectListContinuationLines(
+        lines: [String],
+        startIndex: Int,
+        baseColumns: Int
+    ) -> (lines: [String], nextIndex: Int) {
+        let minContinuationCols = baseColumns + 2
+        var collected: [String] = []
+        var idx = startIndex
+        while idx < lines.count {
+            let next = lines[idx]
+            let nextTrim = next.trimmingCharacters(in: .whitespaces)
+            if nextTrim.isEmpty {
+                var peek = idx + 1
+                while peek < lines.count && lines[peek].trimmingCharacters(in: .whitespaces).isEmpty {
+                    peek += 1
+                }
+                if peek < lines.count {
+                    let afterBlank = lines[peek]
+                    let afterBlankTrim = afterBlank.trimmingCharacters(in: .whitespaces)
+                    if leadingIndentColumns(afterBlank) >= minContinuationCols,
+                       !isListContinuationBoundary(line: afterBlank, trimmed: afterBlankTrim, lines: lines, index: peek) {
+                        collected.append("")
+                        collected.append(afterBlankTrim)
+                        idx = peek + 1
+                        continue
+                    }
+                }
+                break
+            }
+            if leadingIndentColumns(next) < minContinuationCols {
+                break
+            }
+            if isListContinuationBoundary(line: next, trimmed: nextTrim, lines: lines, index: idx) {
+                break
+            }
+            collected.append(nextTrim)
+            idx += 1
+        }
+        return (collected, idx)
     }
 
     public static func parseTaskItem(_ line: String) -> (Bool, String, Int)? {

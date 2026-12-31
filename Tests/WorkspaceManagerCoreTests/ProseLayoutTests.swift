@@ -17,6 +17,7 @@ enum ProseLayoutTests {
         testSearchHighlightActiveAndNormal(palette: light)
         testEmptyAndEdgeCases(palette: light)
         testDecorationRectsStayInBoundsAndDoNotOverlap(palette: light)
+        testListItemContinuationHangingIndent(palette: light)
         testMarkdownBareURLRange()
     }
 
@@ -277,6 +278,85 @@ enum ProseLayoutTests {
         expect(!metrics.quoteRects[0].intersects(metrics.dividerRects[0]), "quote box does not intersect divider line")
         expect(metrics.height >= metrics.maxDecorationBottom, "total height encloses all decorations")
         print("  [PASS] prose_decoration_non_overlap")
+    }
+
+    private static func testListItemContinuationHangingIndent(palette: ThemePalette) {
+        let md = """
+        确实，很多长期看他视频的观众都有这种体验：
+
+        1. **不消费苦难，而是守护“人的尊严”**
+           很多博主拍贫穷，容易流于居高临下的同情，甚至把当地人当成展现自己“善良”的工具人。
+
+        2. **长情的“回访”与真实的羁绊**
+           他不是拍完一期就走的过客。
+
+        - [x] 已完成任务
+          任务续行应与任务正文左对齐。
+
+        说到底，他镜头里的非洲不是抽象符号。
+        """
+        let built = assertNoClipping(markdown: md, palette: palette, label: "list_continuation_hanging_indent")
+        let plain = built.plainText
+        expect(!plain.contains("\n   很多"), "continuation line must not retain 3 stray leading spaces")
+        expect(!plain.contains("\n   他不是"), "continuation line 2 must not retain stray leading spaces")
+        expect(!plain.contains("\n  任务续行"), "task continuation line must not retain stray leading spaces")
+
+        let ns = plain as NSString
+        let item1Loc = ns.range(of: "1.\t").location
+        let cont1Loc = ns.range(of: "很多博主拍贫穷").location
+        let taskLoc = ns.range(of: "☑\t").location
+        let taskContLoc = ns.range(of: "任务续行应与任务正文左对齐").location
+        let outroLoc = ns.range(of: "说到底").location
+
+        expect(item1Loc != NSNotFound && cont1Loc != NSNotFound && taskLoc != NSNotFound && taskContLoc != NSNotFound && outroLoc != NSNotFound, "all list and continuation lines present")
+
+        let item1Style = built.attributed.attribute(.paragraphStyle, at: item1Loc, effectiveRange: nil) as? NSParagraphStyle
+        let cont1Style = built.attributed.attribute(.paragraphStyle, at: cont1Loc, effectiveRange: nil) as? NSParagraphStyle
+        let taskStyle = built.attributed.attribute(.paragraphStyle, at: taskLoc, effectiveRange: nil) as? NSParagraphStyle
+        let taskContStyle = built.attributed.attribute(.paragraphStyle, at: taskContLoc, effectiveRange: nil) as? NSParagraphStyle
+        let outroStyle = built.attributed.attribute(.paragraphStyle, at: outroLoc, effectiveRange: nil) as? NSParagraphStyle
+
+        expect(item1Style != nil && cont1Style != nil, "paragraph styles present for item 1 and continuation")
+        if let item1Style, let cont1Style {
+            expectEqual(item1Style.firstLineHeadIndent, 0, "ordered marker starts flush left")
+            expect(item1Style.headIndent > 0, "ordered item has positive hanging indent")
+            expectEqual(cont1Style.firstLineHeadIndent, item1Style.headIndent, "continuation first line aligns strictly with item text")
+            expectEqual(cont1Style.headIndent, item1Style.headIndent, "continuation wrapped lines align strictly with item text")
+            expect(item1Style.paragraphSpacing <= 5, "tight micro-gap between item heading line and its continuation body")
+            expect(cont1Style.paragraphSpacing > item1Style.paragraphSpacing, "larger gap after list item before next item")
+        }
+
+        if let taskStyle, let taskContStyle {
+            expectEqual(taskStyle.firstLineHeadIndent, 0, "task checkbox starts flush left")
+            expectEqual(taskContStyle.firstLineHeadIndent, taskStyle.headIndent, "task continuation aligns strictly with task text")
+            expectEqual(taskContStyle.headIndent, taskStyle.headIndent, "task continuation wrapped lines align strictly with task text")
+        }
+
+        if let outroStyle {
+            expectEqual(outroStyle.firstLineHeadIndent, 0, "closing paragraph outside list stays flush left")
+            expectEqual(outroStyle.headIndent, 0, "closing paragraph has zero headIndent")
+        }
+
+        // Also check HTML export renders hanging list item with <br> and no stray leading spaces
+        let now = Date().timeIntervalSince1970
+        let session = AIChatSession(
+            id: UUID(),
+            title: "排版测试",
+            updatedAt: now,
+            messages: [
+                AIMessage(id: UUID(), role: .user, content: "测试", timestamp: now),
+                AIMessage(id: UUID(), role: .assistant, content: md, timestamp: now)
+            ]
+        )
+        let html = AISessionExporter.exportHTML(
+            session: session,
+            mermaidScriptTag: "",
+            katexStyleTag: "",
+            katexScriptTag: ""
+        )
+        expect(html.contains("</strong><br>很多博主拍贫穷"), "HTML/PDF export keeps continuation inside list item with <br>")
+        expect(!html.contains("<br>   很多"), "HTML/PDF export contains no stray leading spaces before continuation")
+        print("  [PASS] prose_list_continuation_hanging_indent")
     }
 
     private static func testMarkdownBareURLRange() {

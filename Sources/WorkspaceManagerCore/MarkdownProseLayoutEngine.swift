@@ -420,6 +420,88 @@ public enum MarkdownProseLayoutEngine {
             return out
         }
 
+        func appendListBlock(
+            markerText: String,
+            markerFont: NSFont,
+            markerColor: NSColor,
+            content: String,
+            firstIndent: CGFloat,
+            headIndent: CGFloat,
+            strike: Bool,
+            textColor: NSColor,
+            spacingBefore: CGFloat,
+            finalAfter: CGFloat
+        ) {
+            appendSeparatorNewline()
+            let rawLines = content.components(separatedBy: "\n")
+            let firstLine = rawLines.first ?? ""
+            var segments: [(text: String, gapAfter: CGFloat)] = []
+            for idx in 1..<rawLines.count {
+                let t = rawLines[idx].trimmingCharacters(in: .whitespaces)
+                if t.isEmpty {
+                    if let lastIdx = segments.indices.last {
+                        segments[lastIdx].gapAfter = 6
+                    }
+                    continue
+                }
+                segments.append((text: t, gapAfter: 3))
+            }
+            let firstAfter: CGFloat = {
+                if segments.isEmpty { return finalAfter }
+                if rawLines.count > 1 && rawLines[1].trimmingCharacters(in: .whitespaces).isEmpty {
+                    return 6
+                }
+                return 3
+            }()
+            var activeStyle = makeParagraphStyle(
+                spacingBefore: spacingBefore,
+                spacingAfter: firstAfter,
+                firstLineHeadIndent: firstIndent,
+                headIndent: headIndent,
+                tabStop: headIndent
+            )
+            lastStyle = activeStyle
+            result.append(NSAttributedString(string: "\(markerText)\t", attributes: [
+                .font: markerFont,
+                .foregroundColor: markerColor,
+                .paragraphStyle: activeStyle
+            ]))
+            result.append(parseInline(
+                firstLine,
+                size: fontSize,
+                bold: false,
+                italic: false,
+                strike: strike,
+                color: textColor,
+                paragraphStyle: activeStyle
+            ))
+            for (segIdx, seg) in segments.enumerated() {
+                let segAfter = (segIdx == segments.count - 1) ? finalAfter : seg.gapAfter
+                let contStyle = makeParagraphStyle(
+                    spacingBefore: 0,
+                    spacingAfter: segAfter,
+                    firstLineHeadIndent: headIndent,
+                    headIndent: headIndent,
+                    tabStop: headIndent
+                )
+                result.append(NSAttributedString(string: "\n", attributes: [
+                    .font: NSFont.systemFont(ofSize: fontSize),
+                    .paragraphStyle: activeStyle
+                ]))
+                activeStyle = contStyle
+                lastStyle = contStyle
+                result.append(parseInline(
+                    seg.text,
+                    size: fontSize,
+                    bold: false,
+                    italic: false,
+                    strike: strike,
+                    color: textColor,
+                    paragraphStyle: contStyle
+                ))
+            }
+        }
+
         for (index, block) in blocks.enumerated() {
             let prev: MarkdownBlock? = index > 0 ? blocks[index - 1] : nil
             let next: MarkdownBlock? = index + 1 < blocks.count ? blocks[index + 1] : nil
@@ -481,65 +563,42 @@ public enum MarkdownProseLayoutEngine {
                 ))
 
             case .listItem(_, let marker, let content, let indent):
-                appendSeparatorNewline()
                 let displayMarker = (indent > 0 && marker == "•") ? "◦" : marker
                 let markerWidth = ChineseTypography.markerColumnWidth(for: marker, fontSize: fontSize)
                 let firstIndent = CGFloat(indent) * 20
                 let headIndent = firstIndent + markerWidth + 5
-                let style = makeParagraphStyle(
-                    spacingBefore: isPrevList ? 0 : 2,
-                    spacingAfter: isLast ? 2 : (isNextList ? 7 : 10),
-                    firstLineHeadIndent: firstIndent,
-                    headIndent: headIndent,
-                    tabStop: headIndent
-                )
-                lastStyle = style
                 let isOrdered = ChineseTypography.isOrderedMarker(marker)
                 let markerFont = isOrdered
                     ? NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
                     : NSFont.systemFont(ofSize: fontSize, weight: .bold)
-                result.append(NSAttributedString(string: "\(displayMarker)\t", attributes: [
-                    .font: markerFont,
-                    .foregroundColor: secColor,
-                    .paragraphStyle: style
-                ]))
-                result.append(parseInline(
-                    content,
-                    size: fontSize,
-                    bold: false,
-                    italic: false,
+                appendListBlock(
+                    markerText: displayMarker,
+                    markerFont: markerFont,
+                    markerColor: secColor,
+                    content: content,
+                    firstIndent: firstIndent,
+                    headIndent: headIndent,
                     strike: false,
-                    color: baseColor,
-                    paragraphStyle: style
-                ))
+                    textColor: baseColor,
+                    spacingBefore: isPrevList ? 0 : 2,
+                    finalAfter: isLast ? 2 : (isNextList ? 7 : 10)
+                )
 
             case .taskItem(_, let checked, let content, let indent):
-                appendSeparatorNewline()
                 let firstIndent = CGFloat(indent) * 20
                 let headIndent = firstIndent + 22
-                let style = makeParagraphStyle(
-                    spacingBefore: isPrevList ? 0 : 2,
-                    spacingAfter: isLast ? 2 : (isNextList ? 7 : 10),
-                    firstLineHeadIndent: firstIndent,
+                appendListBlock(
+                    markerText: checked ? "☑" : "☐",
+                    markerFont: NSFont.systemFont(ofSize: fontSize, weight: .medium),
+                    markerColor: checked ? NSColor.wmpFromHex(palette.accentText) : mutedColor,
+                    content: content,
+                    firstIndent: firstIndent,
                     headIndent: headIndent,
-                    tabStop: headIndent
-                )
-                lastStyle = style
-                let symbol = checked ? "☑" : "☐"
-                result.append(NSAttributedString(string: "\(symbol)\t", attributes: [
-                    .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
-                    .foregroundColor: checked ? NSColor.wmpFromHex(palette.accentText) : mutedColor,
-                    .paragraphStyle: style
-                ]))
-                result.append(parseInline(
-                    content,
-                    size: fontSize,
-                    bold: false,
-                    italic: false,
                     strike: checked,
-                    color: checked ? mutedColor : baseColor,
-                    paragraphStyle: style
-                ))
+                    textColor: checked ? mutedColor : baseColor,
+                    spacingBefore: isPrevList ? 0 : 2,
+                    finalAfter: isLast ? 2 : (isNextList ? 7 : 10)
+                )
 
             case .quote(_, let lines):
                 appendSeparatorNewline()

@@ -228,5 +228,110 @@ enum MarkdownAndMediaTests {
         expect(eightCol.columnWidths.reduce(0, +) <= 684, "wide 8-col table fits strictly inside containerWidth")
 
         print("  [PASS] chinese_typography_rules")
+
+        // 6. CommonMark list continuation parsing (ordered, unordered, task, loose, boundaries)
+        testListItemContinuationParsing()
+    }
+
+    private static func testListItemContinuationParsing() {
+        let md = """
+        确实，很多长期看他视频的观众都有这种体验：
+
+        1. **不消费苦难，而是守护“人的尊严”**
+           很多博主拍贫穷，容易流于居高临下的同情。
+
+        2. **长情的“回访”与真实的羁绊**
+           他不是拍完一期就走的过客。
+           第二行续写也应归属于第 2 项。
+
+        3. **不刻意煽情，反而更有力量**
+           他极少用悲伤的音乐和华丽的旁白去强行催泪。
+
+        说到底，他镜头里的非洲不是抽象符号。
+        """
+        let doc = MarkdownParser.parseDocument(md)
+        expectEqual(doc.blocks.count, 5, "expected 1 intro + 3 list items + 1 outro, got \(doc.blocks.count)")
+
+        guard case .paragraph(_, let intro) = doc.blocks[0] else {
+            expect(false, "block 0 should be intro paragraph")
+            return
+        }
+        expectEqual(intro, "确实，很多长期看他视频的观众都有这种体验：", "intro paragraph preserved")
+
+        guard case .listItem(_, "1.", let item1, 0) = doc.blocks[1] else {
+            expect(false, "block 1 should be listItem 1.")
+            return
+        }
+        expectEqual(item1, "**不消费苦难，而是守护“人的尊严”**\n很多博主拍贫穷，容易流于居高临下的同情。", "item 1 absorbed 3-space continuation without leading spaces")
+
+        guard case .listItem(_, "2.", let item2, 0) = doc.blocks[2] else {
+            expect(false, "block 2 should be listItem 2.")
+            return
+        }
+        expectEqual(item2, "**长情的“回访”与真实的羁绊**\n他不是拍完一期就走的过客。\n第二行续写也应归属于第 2 项。", "item 2 absorbed multiple continuation lines")
+
+        guard case .listItem(_, "3.", let item3, 0) = doc.blocks[3] else {
+            expect(false, "block 3 should be listItem 3.")
+            return
+        }
+        expectEqual(item3, "**不刻意煽情，反而更有力量**\n他极少用悲伤的音乐和华丽的旁白去强行催泪。", "item 3 absorbed continuation line")
+
+        guard case .paragraph(_, let outro) = doc.blocks[4] else {
+            expect(false, "block 4 should be outro paragraph")
+            return
+        }
+        expectEqual(outro, "说到底，他镜头里的非洲不是抽象符号。", "unindented closing paragraph stays separate")
+
+        // Unordered, task item, loose continuation, and block boundaries
+        let mixed = """
+        - 标题行
+          无序续行
+          - 嵌套子项
+            嵌套子项续行
+        - [x] 任务标题
+          任务续行
+        - 松散项
+
+          松散续段
+          > 引用块应断开
+        1. 分界项
+           ---
+        2. 代码前项
+           ```swift
+           let x = 1
+           ```
+        3. 表格前项
+           | A | B |
+           | - | - |
+           | 1 | 2 |
+        4. 标题前项
+           # 新标题
+        5. 图片前项
+           ![图](https://example.com/a.png)
+        6. 未缩进断开
+        顶格普通段落
+        """
+        let mixedDoc = MarkdownParser.parseDocument(mixed)
+        expect(mixedDoc.blocks.contains { if case .listItem(_, "•", "标题行\n无序续行", 0) = $0 { return true }; return false }, "unordered continuation absorbed")
+        expect(mixedDoc.blocks.contains { if case .listItem(_, "•", "嵌套子项\n嵌套子项续行", 1) = $0 { return true }; return false }, "nested list item stays separate and absorbs its own continuation")
+        expect(mixedDoc.blocks.contains { if case .taskItem(_, true, "任务标题\n任务续行", 0) = $0 { return true }; return false }, "task item continuation absorbed")
+        expect(mixedDoc.blocks.contains { if case .listItem(_, "•", "松散项\n\n松散续段", 0) = $0 { return true }; return false }, "loose continuation paragraph absorbed after blank line")
+        expect(mixedDoc.blocks.contains { if case .quote = $0 { return true }; return false }, "indented quote breaks continuation")
+        expect(mixedDoc.blocks.contains { if case .divider = $0 { return true }; return false }, "indented divider breaks continuation")
+        expect(mixedDoc.blocks.contains { if case .code(_, "swift", _) = $0 { return true }; return false }, "indented code fence breaks continuation")
+        expect(mixedDoc.blocks.contains { if case .table = $0 { return true }; return false }, "indented table breaks continuation")
+        expect(mixedDoc.blocks.contains { if case .heading(_, 1, "新标题") = $0 { return true }; return false }, "indented heading breaks continuation")
+        expect(mixedDoc.blocks.contains { if case .image(_, "图", "https://example.com/a.png") = $0 { return true }; return false }, "indented standalone image breaks continuation")
+        expect(mixedDoc.blocks.contains { if case .paragraph(_, "顶格普通段落") = $0 { return true }; return false }, "unindented line breaks continuation")
+
+        // Media URL on continuation line is still extracted
+        let mediaList = """
+        - 视频推荐
+          https://youtu.be/UpUd5zEUUgI
+        """
+        let mediaDoc = MarkdownParser.parseDocument(mediaList)
+        expect(mediaDoc.blocks.contains { if case .media(_, let m) = $0 { return m.videoId == "UpUd5zEUUgI" }; return false }, "media extracted from list continuation")
+
+        print("  [PASS] list_item_continuation_parsing")
     }
 }

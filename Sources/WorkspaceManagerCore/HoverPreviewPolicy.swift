@@ -73,6 +73,24 @@ public enum HoverPreviewPolicy {
         return true
     }
 
+    /// Ignores resign/close notifications from unrelated windows (e.g. offscreen workers, popovers, PDF renderers).
+    public static func shouldDismissForWindowEvent(activeHostId: Int?, eventWindowId: Int?) -> Bool {
+        guard let activeHostId, let eventWindowId else { return false }
+        return activeHostId == eventWindowId
+    }
+
+    /// Recovers missed `mouseEntered` events (e.g. after scroll, click, or focus bounce) without spamming visible/pending rows.
+    public static func shouldTriggerOnMouseMove(
+        isVisible: Bool,
+        activeId: String?,
+        pendingId: String?,
+        hoveredId: String
+    ) -> Bool {
+        if pendingId == hoveredId { return false }
+        if isVisible && activeId == hoveredId { return false }
+        return true
+    }
+
     /// Computes a floating card frame aligned cleanly beside the sidebar (never covering rows below).
     /// Flips to the left side when there is insufficient room on the right edge of the screen.
     public static func cardFrame(

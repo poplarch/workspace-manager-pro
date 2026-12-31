@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.3.4"
+public let APP_VERSION = "1.3.5"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,15 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.3.5",
+        date: "2026-12-31",
+        items: [
+            "Markdown 列表续行解析与悬挂对齐修复：支持 CommonMark 缩进续行（有序、无序、任务列表及松散续段），自动归并至对应列表项并去除行首多余半角空格；续行正文使用 `firstLineHeadIndent = headIndent` 与列表标题首字严格左对齐，保留 3pt 微间距（松散续段 6pt），导出 HTML/PDF 同步消除多余前导空格。",
+            "侧边栏悬停预览卡片稳定性修复：将 `didResignKey` / `willClose` 通知过滤至当前宿主窗口 `windowNumber`，避免离屏渲染窗口（Mermaid / PDF 导出）或弹窗误关悬停卡片；在 `NSTrackingArea` 补充 `.mouseMoved` 监听与恢复机制，滚动、点击或键盘切换后轻移鼠标即可即时重现。",
+            "TDD 测试覆盖扩展：新增 `list_item_continuation_parsing`、`prose_list_continuation_hanging_indent` 并扩充 `regression_hover_preview_policy`，全部 15 组测试套件通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.3.4",
         date: "2026-12-31",

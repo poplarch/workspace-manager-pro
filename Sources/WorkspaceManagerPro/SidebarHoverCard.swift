@@ -44,6 +44,15 @@ final class SidebarHoverCardPresenter {
 
     private init() {}
 
+    func shouldRequestOnMouseMove(id: String) -> Bool {
+        HoverPreviewPolicy.shouldTriggerOnMouseMove(
+            isVisible: isVisible,
+            activeId: activeId,
+            pendingId: pendingId,
+            hoveredId: id
+        )
+    }
+
     func requestShow(
         content: SidebarHoverContent,
         palette: ThemePalette,
@@ -306,13 +315,28 @@ final class SidebarHoverCardPresenter {
         for name in [
             NSApplication.willResignActiveNotification,
             NSApplication.didResignActiveNotification,
-            NSApplication.didHideNotification,
-            NSWindow.didResignKeyNotification,
-            NSWindow.willCloseNotification
+            NSApplication.didHideNotification
         ] {
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.hideImmediately()
+                }
+            }
+        }
+        for name in [
+            NSWindow.didResignKeyNotification,
+            NSWindow.willCloseNotification
+        ] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let eventWinNumber = (note.object as? NSWindow)?.windowNumber
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if HoverPreviewPolicy.shouldDismissForWindowEvent(
+                        activeHostId: self.activeHostWindow?.windowNumber,
+                        eventWindowId: eventWinNumber
+                    ) {
+                        self.hideImmediately()
+                    }
                 }
             }
         }
@@ -417,7 +441,7 @@ final class SidebarHoverAnchorNSView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -431,7 +455,7 @@ final class SidebarHoverAnchorNSView: NSView {
         return win.convertToScreen(rectInWindow)
     }
 
-    override func mouseEntered(with event: NSEvent) {
+    private func triggerShow() {
         guard enabled, let content, let win = window else { return }
         let rowFrameInScreen = currentScreenFrame()
         // Compute sidebar horizontal edges using window content origin + sidebar width (padded 14pt outer margin + 12pt card padding)
@@ -447,6 +471,20 @@ final class SidebarHoverAnchorNSView: NSView {
                 sidebarRightX: sidebarRightX,
                 hostWindow: win
             )
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        triggerShow()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard enabled, let id = content?.id else { return }
+        let shouldTrigger = MainActor.assumeIsolated {
+            SidebarHoverCardPresenter.shared.shouldRequestOnMouseMove(id: id)
+        }
+        if shouldTrigger {
+            triggerShow()
         }
     }
 

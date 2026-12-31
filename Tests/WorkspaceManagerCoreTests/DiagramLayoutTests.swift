@@ -160,5 +160,16 @@ enum DiagramLayoutTests {
             }
         }
         print("  [PASS] diagram_exhaustive_invariants (\(allCases.count * 4) cases)")
+
+        // 11. Streaming render gate & completion transition policy
+        expect(!ChineseTypography.shouldAttemptMermaidRender(code: "", isStreaming: false), "empty mermaid code never renders")
+        expect(!ChineseTypography.shouldAttemptMermaidRender(code: "   \n  ", isStreaming: false), "whitespace-only mermaid code never renders")
+        expect(!ChineseTypography.shouldAttemptMermaidRender(code: "xychart-beta\n  title \"hi\"", isStreaming: true), "streaming message defers mermaid renders until completion")
+        expect(ChineseTypography.shouldAttemptMermaidRender(code: "flowchart TD\n  A-->B", isStreaming: false), "completed message renders mermaid diagram")
+        expect(ChineseTypography.shouldRetryMermaidOnTransition(wasStreaming: true, isStreaming: false, hasImage: false), "retries mermaid once streaming ends without cached image")
+        expect(!ChineseTypography.shouldRetryMermaidOnTransition(wasStreaming: true, isStreaming: false, hasImage: true), "skips retry if image already cached when streaming ends")
+        expect(!ChineseTypography.shouldRetryMermaidOnTransition(wasStreaming: false, isStreaming: false, hasImage: false), "no spurious transition retry when not streaming")
+        expect(!ChineseTypography.shouldRetryMermaidOnTransition(wasStreaming: false, isStreaming: true, hasImage: false), "no retry when entering streaming")
+        print("  [PASS] diagram_streaming_render_policy")
     }
 }

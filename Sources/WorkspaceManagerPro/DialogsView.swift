@@ -179,6 +179,11 @@ struct SettingsDialogView: View {
                 draft.selectedTab = SettingsTab.resolvedTab(from: page)
                 state.settingsInitialPage = nil
             }
+            // Clear AppKit's automatic initial focus on the first numeric TextField (界面字号)
+            // so opening Settings looks calm and Esc dismisses the sheet immediately.
+            DispatchQueue.main.async {
+                NSApp.keyWindow?.makeFirstResponder(nil)
+            }
         }
         .preferredColorScheme(pal.isDark ? .dark : .light)
     }

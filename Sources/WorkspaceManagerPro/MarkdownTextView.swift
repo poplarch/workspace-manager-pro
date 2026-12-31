@@ -29,6 +29,58 @@ private enum MarkdownRenderSegment: Identifiable {
     }
 }
 
+private final class TableCardState: ObservableObject {
+    @Published var forceActualWidth: Bool = false
+}
+
+private struct MarkdownTableCardView<Content: View>: View {
+    let canToggleActualWidth: Bool
+    let usesHorizontalScroll: (Bool) -> Bool
+    let palette: ThemePalette
+    let fontSize: CGFloat
+    @ViewBuilder let content: (Bool) -> Content
+
+    @StateObject private var state = TableCardState()
+
+    var body: some View {
+        let actual = state.forceActualWidth && canToggleActualWidth
+        VStack(alignment: .trailing, spacing: 4) {
+            if canToggleActualWidth {
+                Button {
+                    state.forceActualWidth.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: actual ? "arrow.down.right.and.arrow.up.left" : "1.square")
+                            .font(.system(size: 10))
+                        Text(actual ? "适应宽度" : "1:1 原宽")
+                    }
+                    .font(.system(size: max(10.5, fontSize - 3)))
+                    .foregroundColor(Color(hex: actual ? palette.accentText : palette.textSec))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: actual ? palette.accentTint : palette.bgCard))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .stroke(Color(hex: palette.borderLight), lineWidth: 1)
+                    )
+                    .cornerRadius(5)
+                }
+                .buttonStyle(.plain)
+                .help(actual ? "自适应页面宽度" : "按 1:1 原宽横向滚动")
+            }
+
+            if usesHorizontalScroll(actual) {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    content(actual)
+                }
+            } else {
+                content(actual)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private final class MarkdownInteractionState: ObservableObject {
     @Published var activeFootnoteId: String? = nil
     @Published var contentWidth: CGFloat = 700
@@ -57,6 +109,7 @@ struct MarkdownTextView: View {
     var searchQuery: String = ""
     var activeOccurrenceIndex: Int? = nil
     var messageId: UUID? = nil
+    var isStreaming: Bool = false
 
     @StateObject private var interaction = MarkdownInteractionState()
 
@@ -241,7 +294,8 @@ struct MarkdownTextView: View {
                     code: code,
                     palette: palette,
                     fontSize: fontSize,
-                    availableWidth: max(200, interaction.contentWidth - 16)
+                    availableWidth: max(200, interaction.contentWidth - 16),
+                    isStreaming: isStreaming
                 )
             } else {
                 CodeBlockCardView(
@@ -377,19 +431,23 @@ struct MarkdownTextView: View {
     ) -> some View {
         let colCount = max(headers.count, rows.map(\.count).max() ?? 0)
         let cellFontSize = max(11.5, fontSize - 1)
-        let allowScroll = colCount >= 5
+        let safeContainer = max(320, interaction.contentWidth)
         let rawColWidths = computeTableColumnWidths(
             colCount: colCount,
             headers: headers,
             rows: rows,
             fontSize: cellFontSize
         )
-        let colWidths = ChineseTypography.fittedTableColumnWidths(
+        let fitPlan = ChineseTypography.planTableDisplay(
             preferredWidths: rawColWidths,
-            containerWidth: max(320, interaction.contentWidth),
-            allowHorizontalScroll: allowScroll
+            containerWidth: safeContainer,
+            forceActualWidth: false
         )
-        let totalWidth = colWidths.reduce(0, +)
+        let actualPlan = ChineseTypography.planTableDisplay(
+            preferredWidths: rawColWidths,
+            containerWidth: safeContainer,
+            forceActualWidth: true
+        )
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let cellActiveMap: (header: [Int: Int], cells: [String: Int]) = {
             guard let target = activeOccurrenceInTable, !trimmedQuery.isEmpty else { return ([:], [:]) }
@@ -415,7 +473,20 @@ struct MarkdownTextView: View {
             return ([:], [:])
         }()
 
-        let tableView = VStack(alignment: .leading, spacing: 0) {
+        return MarkdownTableCardView(
+            canToggleActualWidth: fitPlan.canToggleActualWidth,
+            usesHorizontalScroll: { isActual in
+                (isActual ? actualPlan : fitPlan).usesHorizontalScroll
+            },
+            palette: palette,
+            fontSize: fontSize
+        ) { isActual in
+            let plan = isActual ? actualPlan : fitPlan
+            let colWidths = plan.columnWidths
+            let totalWidth = colWidths.reduce(0, +)
+            let hPad = plan.cellHorizontalPadding
+
+            VStack(alignment: .leading, spacing: 0) {
                 if colCount > 0 {
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(0..<colCount, id: \.self) { cIdx in
@@ -427,7 +498,7 @@ struct MarkdownTextView: View {
                                 color: Color(hex: palette.textStrong),
                                 activeOccurrenceIndex: cellActiveMap.header[cIdx]
                             )
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, hPad)
                             .padding(.vertical, 9)
                             .frame(width: colWidths[cIdx], alignment: .leading)
                         }
@@ -455,7 +526,7 @@ struct MarkdownTextView: View {
                                     color: baseColor,
                                     activeOccurrenceIndex: cellActiveMap.cells["\(rIdx):\(cIdx)"]
                                 )
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, hPad)
                                 .padding(.vertical, 9)
                                 .frame(width: colWidths[cIdx], alignment: .leading)
                             }
@@ -472,15 +543,6 @@ struct MarkdownTextView: View {
                     .stroke(Color(hex: palette.borderLight), lineWidth: 1)
             )
             .padding(.vertical, 4)
-
-        return Group {
-            if allowScroll {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    tableView
-                }
-            } else {
-                tableView
-            }
         }
     }
 
@@ -550,8 +612,8 @@ struct MarkdownTextView: View {
         guard colCount > 0 else { return [] }
         let headerFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
         let bodyFont = NSFont.systemFont(ofSize: fontSize, weight: .regular)
-        let horizontalPadding: CGFloat = 30
-        let minColWidth: CGFloat = 88
+        let horizontalPadding: CGFloat = colCount >= 5 ? 24 : 30
+        let minColWidth: CGFloat = colCount >= 5 ? 60 : 88
 
         func maxLineWidth(_ s: String, font: NSFont) -> CGFloat {
             let cleaned = Self.normalizeHTMLBreaks(s)
@@ -577,7 +639,7 @@ struct MarkdownTextView: View {
                 maxW = max(maxW, maxLineWidth(row[c], font: bodyFont))
             }
             let isLongCol = maxW > 260
-            widths[c] = ChineseTypography.tableColumnWidth(preferredWidth: maxW, isLongTextColumn: isLongCol)
+            widths[c] = ChineseTypography.tableColumnWidth(preferredWidth: maxW, isLongTextColumn: isLongCol, minWidth: minColWidth)
         }
         return widths
     }

@@ -384,6 +384,18 @@ enum RegressionCoverageTests {
             let content = (try? String(contentsOf: proDir.appendingPathComponent(name), encoding: .utf8)) ?? ""
             expect(!content.contains("...\""), "\(name) must use typographic ellipsis … instead of ASCII ...")
         }
+        // Numeric steppers must never clear numbers on Esc (Esc should cancel/close Settings)
+        let settingsControls = (try? String(contentsOf: proDir.appendingPathComponent("SettingsControls.swift"), encoding: .utf8)) ?? ""
+        expect(!settingsControls.contains("clearInputOnEscape"), "SettingsControls.swift numeric steppers must not swallow Esc with clearInputOnEscape")
+        // DiagramRenderWorker must recover from WebContent crashes/failures and clean leaked Mermaid error nodes
+        let workerSource = (try? String(contentsOf: proDir.appendingPathComponent("DiagramRenderWorker.swift"), encoding: .utf8)) ?? ""
+        expect(workerSource.contains("webViewWebContentProcessDidTerminate"), "DiagramRenderWorker.swift must recover when WebContent terminates")
+        expect(workerSource.contains("resetWorker()"), "DiagramRenderWorker.swift must reset dead webView so future renders can recover")
+        expect(workerSource.contains("'d' + id"), "DiagramRenderWorker.swift must remove leaked Mermaid error DOM nodes (#d<id>)")
+        // MermaidDiagramCardView must defer renders during streaming and offer a retry path on failure
+        let mermaidSource = (try? String(contentsOf: proDir.appendingPathComponent("MermaidViews.swift"), encoding: .utf8)) ?? ""
+        expect(mermaidSource.contains("shouldAttemptMermaidRender"), "MermaidViews.swift must gate renders while streaming")
+        expect(mermaidSource.contains("Text(\"重试\")"), "MermaidViews.swift must provide a Retry button when renderFailed")
         // CHANGELOG.md top header matches APP_VERSION
         let changelogURL = repoRoot.appendingPathComponent("CHANGELOG.md")
         let changelogText = (try? String(contentsOf: changelogURL, encoding: .utf8)) ?? ""

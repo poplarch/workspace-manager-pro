@@ -88,11 +88,81 @@ public enum ChineseTypography {
     /// Adjusts table column width weights to give long prose columns more breathing room.
     public static func tableColumnWidth(
         preferredWidth: CGFloat,
-        isLongTextColumn: Bool
+        isLongTextColumn: Bool,
+        minWidth: CGFloat = 88
     ) -> CGFloat {
-        let minW: CGFloat = 88
         let maxW: CGFloat = isLongTextColumn ? 420 : 280
-        return min(maxW, max(minW, preferredWidth))
+        return min(maxW, max(minWidth, preferredWidth))
+    }
+
+    /// Complete, deterministic display plan for a Markdown table with optional 1:1 natural width toggle.
+    public struct TableDisplayPlan: Equatable {
+        public let columnWidths: [CGFloat]
+        public let usesHorizontalScroll: Bool
+        public let canToggleActualWidth: Bool
+        public let cellHorizontalPadding: CGFloat
+    }
+
+    /// Computes table column widths defaulting to adaptive page-fit (no horizontal drag),
+    /// offering a 1:1 natural-width scroll toggle whenever fitting noticeably compresses columns.
+    public static func planTableDisplay(
+        preferredWidths: [CGFloat],
+        containerWidth: CGFloat,
+        forceActualWidth: Bool
+    ) -> TableDisplayPlan {
+        guard !preferredWidths.isEmpty else {
+            return TableDisplayPlan(
+                columnWidths: [],
+                usesHorizontalScroll: false,
+                canToggleActualWidth: false,
+                cellHorizontalPadding: 14
+            )
+        }
+        let safeContainer = max(240, containerWidth.isFinite ? containerWidth : 684)
+        let naturalTotal = preferredWidths.reduce(0, +)
+        let overflows = naturalTotal > safeContainer + 8
+
+        let minReadable: CGFloat = preferredWidths.count >= 5
+            ? min(56, floor(safeContainer / CGFloat(preferredWidths.count)))
+            : min(84, floor(safeContainer / CGFloat(preferredWidths.count)))
+
+        let fitted: [CGFloat]
+        if overflows {
+            let overflow = naturalTotal - safeContainer
+            let slack = preferredWidths.map { max(0, $0 - minReadable) }
+            let totalSlack = slack.reduce(0, +)
+            if totalSlack > 0 {
+                fitted = zip(preferredWidths, slack).map { width, colSlack in
+                    let cut = overflow * (colSlack / totalSlack)
+                    return max(minReadable, floor(width - cut))
+                }
+            } else {
+                let equal = floor(safeContainer / CGFloat(preferredWidths.count))
+                fitted = preferredWidths.map { _ in max(1, equal) }
+            }
+        } else {
+            fitted = preferredWidths
+        }
+
+        let fitScale = naturalTotal > 0 ? min(1.0, safeContainer / naturalTotal) : 1.0
+        let minFitted = fitted.min() ?? 999
+        let canToggle = overflows && (fitScale < 0.92 || (preferredWidths.count >= 5 && minFitted < 104))
+
+        if forceActualWidth && canToggle {
+            return TableDisplayPlan(
+                columnWidths: preferredWidths,
+                usesHorizontalScroll: true,
+                canToggleActualWidth: true,
+                cellHorizontalPadding: 14
+            )
+        }
+        let compactPad: CGFloat = (overflows || preferredWidths.count >= 5) ? 10 : 14
+        return TableDisplayPlan(
+            columnWidths: fitted,
+            usesHorizontalScroll: false,
+            canToggleActualWidth: canToggle,
+            cellHorizontalPadding: compactPad
+        )
     }
 
     /// Proportionally fits table columns inside `containerWidth` so 2–4 column tables never clip horizontally.
@@ -233,5 +303,20 @@ public enum ChineseTypography {
             return 140
         }
         return max(160, min(420, CGFloat(lines.count) * 18 + 60))
+    }
+
+    /// Defers Mermaid WebKit renders until streaming finishes to avoid partial-syntax floods and stale DOM nodes.
+    public static func shouldAttemptMermaidRender(code: String, isStreaming: Bool) -> Bool {
+        guard !isStreaming else { return false }
+        return !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Triggers a single final Mermaid render when a message finishes streaming and has no cached image yet.
+    public static func shouldRetryMermaidOnTransition(
+        wasStreaming: Bool,
+        isStreaming: Bool,
+        hasImage: Bool
+    ) -> Bool {
+        wasStreaming && !isStreaming && !hasImage
     }
 }

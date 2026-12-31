@@ -456,7 +456,8 @@ struct QuickChatPanelView: View {
                                                     text: msg.thinking,
                                                     palette: pal,
                                                     fontSize: max(12, readFontSize - 1.5),
-                                                    textColorHex: pal.textSec
+                                                    textColorHex: pal.textSec,
+                                                    isStreaming: live
                                                 )
                                                 .padding(.top, 4)
                                             }
@@ -477,7 +478,8 @@ struct QuickChatPanelView: View {
                                                 text: msg.content,
                                                 palette: pal,
                                                 fontSize: readFontSize,
-                                                textColorHex: pal.isDark ? nil : "#2B3038"
+                                                textColorHex: pal.isDark ? nil : "#2B3038",
+                                                isStreaming: msg.id == ai.quickMessages.last?.id && ai.quickStreaming
                                             )
                                         }
 

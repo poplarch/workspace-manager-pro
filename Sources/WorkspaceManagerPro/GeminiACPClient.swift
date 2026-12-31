@@ -6,6 +6,7 @@ enum GeminiACPClientError: LocalizedError {
     case authRequired(String)
     case quotaExceeded(String)
     case sessionNotFound
+    case timeout(String)
     case cancelled
     case message(String)
 
@@ -22,6 +23,8 @@ enum GeminiACPClientError: LocalizedError {
             return detail.isEmpty ? "Google AI 订阅额度已达上限，请稍后再试。" : detail
         case .sessionNotFound:
             return "ACP 会话已失效。"
+        case .timeout(let detail):
+            return detail
         case .cancelled:
             return "已取消。"
         case .message(let text):
@@ -49,6 +52,7 @@ actor GeminiACPClient {
 
     private struct StreamHandler {
         let onDelta: @MainActor (_ thoughtDelta: String, _ textDelta: String) -> Void
+        let onStatus: @MainActor (_ status: String) -> Void
     }
 
     private var process: Process?
@@ -66,6 +70,8 @@ actor GeminiACPClient {
     private var pendingRequests: [Int: CheckedContinuation<[String: Any], Error>] = [:]
     private var streamHandlers: [String: StreamHandler] = [:]
     private var sessionKeyToACPSessionId: [String: String] = [:]
+    private var pendingPromptRequestIdBySession: [String: Int] = [:]
+    private var lastActivityBySession: [String: Date] = [:]
     private var appliedModelBySession: [String: String] = [:]
     private var appliedThinkingBySession: [String: String] = [:]
     private var activePromptCount = 0
@@ -115,6 +121,7 @@ actor GeminiACPClient {
     func streamPrompt(
         config: ACPAgentConfig,
         proxyURL: String,
+        timeoutSeconds: Int = 120,
         sessionKey: String,
         existingACPSessionId: String?,
         cwd: String,
@@ -123,6 +130,7 @@ actor GeminiACPClient {
         text: String,
         attachmentPaths: [String],
         onSessionCreated: @escaping @MainActor (ACPSessionInfo) -> Void,
+        onStatus: @escaping @MainActor (String) -> Void = { _ in },
         onDelta: @escaping @MainActor (_ thoughtDelta: String, _ textDelta: String) -> Void
     ) async throws {
         guard let resolvedPath = ACPConfigParser.resolveExecutablePath(configured: config.executablePath) else {
@@ -174,23 +182,38 @@ actor GeminiACPClient {
             }
         }
 
+        let stallLimit = ACPTimeoutPolicy.stallTimeoutSeconds(configured: timeoutSeconds)
         sessionKeyToACPSessionId[sessionKey] = acpSessionId
-        streamHandlers[acpSessionId] = StreamHandler(onDelta: onDelta)
+        streamHandlers[acpSessionId] = StreamHandler(onDelta: onDelta, onStatus: onStatus)
+        lastActivityBySession[acpSessionId] = Date()
+        let watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                await self?.checkStallTimeout(acpSessionId: acpSessionId, limitSeconds: stallLimit)
+            }
+        }
         defer {
+            watchdog.cancel()
             streamHandlers.removeValue(forKey: acpSessionId)
             sessionKeyToACPSessionId.removeValue(forKey: sessionKey)
+            pendingPromptRequestIdBySession.removeValue(forKey: acpSessionId)
+            lastActivityBySession.removeValue(forKey: acpSessionId)
         }
 
         do {
             let resp = try await withTaskCancellationHandler {
-                try await sendRequest(builder: { id in
-                    try ACPRequestBuilder.prompt(
-                        id: id,
-                        sessionId: acpSessionId,
-                        text: text,
-                        attachmentPaths: attachmentPaths
-                    )
-                })
+                try await sendRequest(
+                    promptSessionId: acpSessionId,
+                    builder: { id in
+                        try ACPRequestBuilder.prompt(
+                            id: id,
+                            sessionId: acpSessionId,
+                            text: text,
+                            attachmentPaths: attachmentPaths
+                        )
+                    }
+                )
             } onCancel: {
                 Task { await self.cancel(sessionKey: sessionKey) }
             }
@@ -212,6 +235,40 @@ actor GeminiACPClient {
         guard let acpSessionId = sessionKeyToACPSessionId[sessionKey] else { return }
         if let payload = try? ACPRequestBuilder.cancel(sessionId: acpSessionId) {
             writeRaw(payload)
+        }
+        let reqId = pendingPromptRequestIdBySession[acpSessionId]
+        let graceNs = UInt64(ACPTimeoutPolicy.cancelGraceSeconds * 1_000_000_000)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: graceNs)
+            guard let reqId else { return }
+            await self?.forceFailPendingRequest(id: reqId, error: GeminiACPClientError.cancelled)
+        }
+    }
+
+    private func checkStallTimeout(acpSessionId: String, limitSeconds: TimeInterval) async {
+        guard let reqId = pendingPromptRequestIdBySession[acpSessionId],
+              pendingRequests[reqId] != nil,
+              let last = lastActivityBySession[acpSessionId] else {
+            return
+        }
+        guard Date().timeIntervalSince(last) >= limitSeconds else { return }
+        if let payload = try? ACPRequestBuilder.cancel(sessionId: acpSessionId) {
+            writeRaw(payload)
+        }
+        let msg = ACPTimeoutPolicy.formatTimeoutMessage(
+            seconds: Int(limitSeconds),
+            stderrTail: stderrLines
+        )
+        let graceNs = UInt64(ACPTimeoutPolicy.cancelGraceSeconds * 1_000_000_000)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: graceNs)
+            await self?.forceFailPendingRequest(id: reqId, error: GeminiACPClientError.timeout(msg))
+        }
+    }
+
+    private func forceFailPendingRequest(id: Int, error: Error) {
+        if let cont = pendingRequests.removeValue(forKey: id) {
+            cont.resume(throwing: error)
         }
     }
 
@@ -389,9 +446,15 @@ actor GeminiACPClient {
         return info
     }
 
-    private func sendRequest(builder: (Int) throws -> Data) async throws -> [String: Any] {
+    private func sendRequest(
+        promptSessionId: String? = nil,
+        builder: (Int) throws -> Data
+    ) async throws -> [String: Any] {
         let id = nextRequestId
         nextRequestId += 1
+        if let promptSessionId {
+            pendingPromptRequestIdBySession[promptSessionId] = id
+        }
         let data = try builder(id)
         return try await withCheckedThrowingContinuation { continuation in
             pendingRequests[id] = continuation
@@ -423,15 +486,31 @@ actor GeminiACPClient {
                     cont.resume(returning: json)
                 }
             } else if msg.isNotification {
-                if let chunk = ACPPayloadParser.parseSessionUpdate(json),
-                   let handler = streamHandlers[chunk.sessionId] {
-                    await handler.onDelta(chunk.thoughtDelta, chunk.textDelta)
+                if let chunk = ACPPayloadParser.parseSessionUpdate(json) {
+                    lastActivityBySession[chunk.sessionId] = Date()
+                    if let handler = streamHandlers[chunk.sessionId] {
+                        if let status = chunk.statusMessage {
+                            await handler.onStatus(status)
+                        } else {
+                            await handler.onDelta(chunk.thoughtDelta, chunk.textDelta)
+                        }
+                    }
                 }
             } else if msg.isRequest, let id = msg.id, let method = msg.method {
                 // Safe default: never auto-approve edits, deletes, or shell execution.
                 if method == "session/request_permission" {
                     if let resp = try? ACPRequestBuilder.permissionCancelledResponse(id: id) {
                         writeRaw(resp)
+                    }
+                    let notice = ACPPayloadParser.parsePermissionNotice(json) ?? "已拦截本地工具/命令执行请求。"
+                    let sid = (json["params"] as? [String: Any])?["sessionId"] as? String
+                    if let sid {
+                        lastActivityBySession[sid] = Date()
+                        if let handler = streamHandlers[sid] {
+                            await handler.onStatus(notice)
+                        }
+                    } else if let handler = streamHandlers.values.first {
+                        await handler.onStatus(notice)
                     }
                 } else if let resp = try? ACPRequestBuilder.methodNotFoundResponse(id: id, method: method) {
                     writeRaw(resp)

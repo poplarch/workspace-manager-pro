@@ -74,7 +74,6 @@ struct NumericStepperView: View {
 
             TextField("", text: $input.text)
                 .textFieldStyle(.plain)
-                .clearInputOnEscape($input.text)
                 .font(.system(size: 12.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(Color(hex: palette.textStrong))
                 .multilineTextAlignment(.center)

@@ -63,6 +63,7 @@ struct MermaidDiagramCardView: View {
     let palette: ThemePalette
     let fontSize: CGFloat
     var availableWidth: CGFloat = 684
+    var isStreaming: Bool = false
 
     @StateObject private var state = MermaidCardState()
     private static let maxInlineFitHeight: CGFloat = 620
@@ -110,7 +111,28 @@ struct MermaidDiagramCardView: View {
                     .help(state.actualSizeMode ? "适应卡片宽度" : "按 1:1 原图查看")
                 }
 
-                if !state.renderFailed {
+                if state.renderFailed {
+                    Button {
+                        state.renderFailed = false
+                        state.showSource = false
+                        state.loadedKey = ""
+                        triggerWorkerRenderIfNeeded()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10))
+                            Text("重试")
+                        }
+                        .font(.system(size: max(10.5, fontSize - 3)))
+                        .foregroundColor(Color(hex: palette.accentText))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: palette.accentTint))
+                        .cornerRadius(5)
+                    }
+                    .buttonStyle(.plain)
+                    .help("重新渲染图表")
+                } else {
                     Button {
                         MermaidPreviewPanelController.shared.show(code: code, palette: palette)
                     } label: {
@@ -131,12 +153,19 @@ struct MermaidDiagramCardView: View {
                 }
 
                 Button {
-                    state.showSource.toggle()
+                    if state.renderFailed {
+                        state.renderFailed = false
+                        state.showSource = false
+                        state.loadedKey = ""
+                        triggerWorkerRenderIfNeeded()
+                    } else {
+                        state.showSource.toggle()
+                    }
                 } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: state.showSource ? "eye" : "chevron.left.forwardslash.chevron.right")
+                        Image(systemName: (state.showSource || state.renderFailed) ? "eye" : "chevron.left.forwardslash.chevron.right")
                             .font(.system(size: 10))
-                        Text(state.showSource ? "查看图表" : "查看源码")
+                        Text((state.showSource || state.renderFailed) ? "查看图表" : "查看源码")
                     }
                     .font(.system(size: max(10.5, fontSize - 3)))
                     .foregroundColor(Color(hex: palette.textSec))
@@ -234,7 +263,7 @@ struct MermaidDiagramCardView: View {
                             ProgressView()
                                 .controlSize(.small)
                                 .scaleEffect(0.75)
-                            Text("正在渲染图表…")
+                            Text(isStreaming && displayImage == nil ? "正在生成图表…" : "正在渲染图表…")
                                 .font(.system(size: max(11.5, fontSize - 2)))
                                 .foregroundColor(Color(hex: palette.textMuted))
                         }
@@ -258,6 +287,14 @@ struct MermaidDiagramCardView: View {
             state.renderFailed = false
             triggerWorkerRenderIfNeeded()
         }
+        .onChange(of: isStreaming) { nowStreaming in
+            let hasImage = (state.renderedImage ?? MermaidSVGCache.get(code: code, isDark: palette.isDark)?.image) != nil
+            if ChineseTypography.shouldRetryMermaidOnTransition(wasStreaming: !nowStreaming, isStreaming: nowStreaming, hasImage: hasImage) {
+                state.renderFailed = false
+                state.loadedKey = ""
+                triggerWorkerRenderIfNeeded()
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
@@ -272,6 +309,9 @@ struct MermaidDiagramCardView: View {
             state.loadedKey = key
             return
         }
+        guard ChineseTypography.shouldAttemptMermaidRender(code: code, isStreaming: isStreaming) else {
+            return
+        }
         if state.loadedKey == key && state.isLoading { return }
         state.loadedKey = key
         state.isLoading = true
@@ -279,12 +319,16 @@ struct MermaidDiagramCardView: View {
         let isDarkSnap = palette.isDark
         let initOpts = MermaidWebView.mermaidInitOptions(isDark: isDarkSnap)
         let extraCSS = MermaidWebView.mermaidExtraCSS(isDark: isDarkSnap)
-        Task { @MainActor in
+        let cardState = state
+        Task { @MainActor [weak cardState] in
             let res = await DiagramRenderWorker.shared.renderMermaid(
                 code: codeSnap,
                 isDark: isDarkSnap,
                 initOptions: initOpts,
-                extraCSS: extraCSS
+                extraCSS: extraCSS,
+                shouldRun: { [weak cardState] in
+                    cardState?.loadedKey == key
+                }
             )
             guard self.state.loadedKey == key else { return }
             self.state.isLoading = false

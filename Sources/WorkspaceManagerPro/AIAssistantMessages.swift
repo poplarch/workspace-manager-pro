@@ -74,6 +74,7 @@ extension AIAssistantView {
             msg: msg,
             isLastMessage: isLastMessage,
             isStreaming: ai.isStreaming,
+            acpLiveStatus: isLastMessage && ai.isStreaming ? ai.acpLiveStatus : "",
             isGeneratingFollowUps: ai.isGeneratingFollowUps,
             followUpSuggestions: ai.followUpSuggestions,
             fontSize: state.fontSize,
@@ -100,6 +101,7 @@ private struct AIMessageRow: View, Equatable {
     let msg: AIMessage
     let isLastMessage: Bool
     let isStreaming: Bool
+    let acpLiveStatus: String
     let isGeneratingFollowUps: Bool
     let followUpSuggestions: [String]
     let fontSize: CGFloat
@@ -115,6 +117,7 @@ private struct AIMessageRow: View, Equatable {
         lhs.msg == rhs.msg
             && lhs.isLastMessage == rhs.isLastMessage
             && lhs.isStreaming == rhs.isStreaming
+            && lhs.acpLiveStatus == rhs.acpLiveStatus
             && lhs.isGeneratingFollowUps == rhs.isGeneratingFollowUps
             && lhs.followUpSuggestions == rhs.followUpSuggestions
             && lhs.fontSize == rhs.fontSize
@@ -202,7 +205,8 @@ private struct AIMessageRow: View, Equatable {
                             text: msg.thinking,
                             palette: pal,
                             fontSize: max(11.5, fontSize - 2),
-                            textColorHex: pal.textSec
+                            textColorHex: pal.textSec,
+                            isStreaming: isThinkingLive
                         )
                         .padding(.top, 4)
                     }
@@ -214,10 +218,17 @@ private struct AIMessageRow: View, Equatable {
                 }
 
                 if msg.content.isEmpty && isStreaming {
-                    Text("正在生成回答…")
-                        .font(.system(size: fontSize))
-                        .foregroundColor(Color(hex: pal.textSec))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("正在生成回答…")
+                            .font(.system(size: fontSize))
+                            .foregroundColor(Color(hex: pal.textSec))
+                        if !acpLiveStatus.isEmpty {
+                            Text(acpLiveStatus)
+                                .font(.system(size: max(11.5, fontSize - 2)))
+                                .foregroundColor(Color(hex: pal.textMuted))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } else if msg.content.isEmpty && !isStreaming {
                     HStack(spacing: 10) {
                         Text("已停止生成")
@@ -251,7 +262,8 @@ private struct AIMessageRow: View, Equatable {
                         textColorHex: pal.isDark ? nil : "#333A42",
                         searchQuery: searchQuery,
                         activeOccurrenceIndex: activeOccurrenceIndex,
-                        messageId: msg.id
+                        messageId: msg.id,
+                        isStreaming: isLastMessage && isStreaming
                     )
                 }
 

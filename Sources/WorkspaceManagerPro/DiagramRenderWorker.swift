@@ -36,9 +36,20 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
         ensureLoaded()
     }
 
-    func renderMermaid(code: String, isDark: Bool, initOptions: String, extraCSS: String) async -> MermaidResult? {
+    func renderMermaid(
+        code: String,
+        isDark: Bool,
+        initOptions: String,
+        extraCSS: String,
+        shouldRun: (@MainActor () -> Bool)? = nil
+    ) async -> MermaidResult? {
         await enqueue {
-            guard await self.waitUntilReady(), let wv = self.webView else { return nil }
+            if let shouldRun, !shouldRun() { return nil }
+            guard await self.waitUntilReady(), let wv = self.webView else {
+                NSLog("[DiagramRenderWorker] Mermaid skipped: worker not ready")
+                return nil
+            }
+            if let shouldRun, !shouldRun() { return nil }
             let bgHex = isDark ? "#12151B" : "#FFFFFF"
             let codeB64 = Data(code.utf8).base64EncodedString()
             let cssB64 = Data(extraCSS.utf8).base64EncodedString()
@@ -51,15 +62,24 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
                 "cssB64": cssB64,
                 "bgHex": bgHex
             ]
-            guard let raw = try? await wv.callAsyncJavaScript(js, arguments: args, in: nil, contentWorld: .page) as? [String: Any],
+            let rawObj: Any?
+            do {
+                rawObj = try await wv.callAsyncJavaScript(js, arguments: args, in: nil, contentWorld: .page)
+            } catch {
+                NSLog("[DiagramRenderWorker] Mermaid JS failed: %@", error.localizedDescription)
+                return nil
+            }
+            guard let raw = rawObj as? [String: Any],
                   let svg = raw["svg"] as? String, !svg.isEmpty,
                   let wNum = raw["width"] as? Double,
                   let hNum = raw["height"] as? Double else {
+                NSLog("[DiagramRenderWorker] Mermaid JS returned unexpected payload")
                 return nil
             }
             let cropW = max(80, min(self.workerWidth, CGFloat(ceil(wNum))))
             let cropH = max(60, min(self.workerHeight, CGFloat(ceil(hNum))))
-            guard let image = await self.takeSnapshot(from: wv, rect: CGRect(x: 0, y: 0, width: cropW, height: cropH)) else {
+            guard let image = await self.takeSnapshotWithRetry(from: wv, rect: CGRect(x: 0, y: 0, width: cropW, height: cropH)) else {
+                NSLog("[DiagramRenderWorker] Mermaid snapshot returned nil (%.0fx%.0f)", cropW, cropH)
                 return nil
             }
             return MermaidResult(svg: svg, image: image, height: cropH)
@@ -177,18 +197,38 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        failReadyWaiters()
+        NSLog("[DiagramRenderWorker] navigation failed: %@", error.localizedDescription)
+        resetWorker()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        failReadyWaiters()
+        NSLog("[DiagramRenderWorker] provisional navigation failed: %@", error.localizedDescription)
+        resetWorker()
     }
 
-    private func failReadyWaiters() {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        NSLog("[DiagramRenderWorker] WebContent process terminated; resetting worker")
+        resetWorker()
+    }
+
+    private func resetWorker() {
+        isReady = false
         isLoading = false
+        webView?.navigationDelegate = nil
+        webView = nil
+        window?.close()
+        window = nil
         let waiters = readyWaiters
         readyWaiters.removeAll()
         for w in waiters { w.resume(returning: false) }
+    }
+
+    private func takeSnapshotWithRetry(from webView: WKWebView, rect: CGRect) async -> NSImage? {
+        if let first = await takeSnapshot(from: webView, rect: rect) {
+            return first
+        }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        return await takeSnapshot(from: webView, rect: rect)
     }
 
     private func takeSnapshot(from webView: WKWebView, rect: CGRect) async -> NSImage? {
@@ -207,7 +247,10 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
         cfg.snapshotWidth = NSNumber(value: Double(snapPts))
         cfg.afterScreenUpdates = true
         return await withCheckedContinuation { cont in
-            webView.takeSnapshot(with: cfg) { image, _ in
+            webView.takeSnapshot(with: cfg) { image, error in
+                if let error {
+                    NSLog("[DiagramRenderWorker] takeSnapshot error: %@", error.localizedDescription)
+                }
                 if let image {
                     // Keep logical point size at 1x while retaining crisp Retina pixel buffer.
                     image.size = rect.size
@@ -329,7 +372,14 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
           if (opts.state) { opts.state.useMaxWidth = false; }
           mermaid.initialize(opts);
           const id = 'mmd_' + (++window.__wmpSeq);
-          const { svg } = await mermaid.render(id, raw);
+          let svg = '';
+          try {
+            const res = await mermaid.render(id, raw);
+            svg = res.svg;
+          } finally {
+            const orphan = document.getElementById('d' + id);
+            if (orphan && orphan.parentNode) orphan.parentNode.removeChild(orphan);
+          }
           diagram.innerHTML = svg;
           const svgEl = diagram.querySelector('svg');
           if (svgEl) {

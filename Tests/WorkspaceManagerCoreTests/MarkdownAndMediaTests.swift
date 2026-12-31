@@ -188,6 +188,45 @@ enum MarkdownAndMediaTests {
         expect(tallFit.scale == 0.5, "tall diagram preserves aspect ratio")
         expect(ChineseTypography.shouldOfferActualSizeToggle(fitScale: tallFit.scale), "offers 1:1 toggle for tall shrunk diagram")
 
+        // Adaptive Markdown table fitting with optional 1:1 width toggle
+        let smallTable = ChineseTypography.planTableDisplay(
+            preferredWidths: [100, 140, 180],
+            containerWidth: 684,
+            forceActualWidth: false
+        )
+        expect(!smallTable.usesHorizontalScroll, "small 3-col table never scrolls")
+        expect(!smallTable.canToggleActualWidth, "small 3-col table hides 1:1 toggle")
+        expectEqual(smallTable.cellHorizontalPadding, 14, "comfortable padding for uncrowded table")
+        expect(smallTable.columnWidths.reduce(0, +) <= 684, "small table stays within container")
+
+        let fiveCol = ChineseTypography.planTableDisplay(
+            preferredWidths: [66, 130, 140, 210, 230],
+            containerWidth: 684,
+            forceActualWidth: false
+        )
+        expect(!fiveCol.usesHorizontalScroll, "5-col table defaults to adaptive page fit without horizontal drag")
+        expect(fiveCol.canToggleActualWidth, "compressed 5-col table offers 1:1 width toggle")
+        expect(fiveCol.columnWidths.reduce(0, +) <= 684, "fitted 5-col table fits strictly inside containerWidth")
+        expectEqual(fiveCol.cellHorizontalPadding, 10, "compact padding for compressed table")
+
+        let fiveColActual = ChineseTypography.planTableDisplay(
+            preferredWidths: [66, 130, 140, 210, 230],
+            containerWidth: 684,
+            forceActualWidth: true
+        )
+        expect(fiveColActual.usesHorizontalScroll, "1:1 mode enables horizontal scrolling")
+        expect(fiveColActual.canToggleActualWidth, "1:1 mode keeps toggle to switch back to fit")
+        expectEqual(fiveColActual.columnWidths, [66, 130, 140, 210, 230], "1:1 mode preserves natural column widths")
+
+        let eightCol = ChineseTypography.planTableDisplay(
+            preferredWidths: [90, 120, 140, 150, 160, 170, 180, 190],
+            containerWidth: 684,
+            forceActualWidth: false
+        )
+        expect(!eightCol.usesHorizontalScroll, "wide 8-col table defaults to fit mode")
+        expect(eightCol.canToggleActualWidth, "wide 8-col table offers 1:1 toggle")
+        expect(eightCol.columnWidths.reduce(0, +) <= 684, "wide 8-col table fits strictly inside containerWidth")
+
         print("  [PASS] chinese_typography_rules")
     }
 }

@@ -12,6 +12,7 @@ enum ACPProtocolTests {
         try testRequestBuilders()
         testBootstrapContextFormatter()
         testAlertPolicy()
+        testToolStatusAndTimeoutPolicy()
         try testStdioEndToEndMockSession()
     }
 
@@ -320,6 +321,65 @@ enum ACPProtocolTests {
         let generic = ACPAlertPolicy.resolve(kind: .protocolError, hasAPIKey: true)
         expect(generic == nil, "generic protocol error does not pop modal")
         print("  [PASS] acp_alert_policy")
+    }
+
+    private static func testToolStatusAndTimeoutPolicy() {
+        let toolCall: [String: Any] = [
+            "method": "session/update",
+            "params": [
+                "sessionId": "s1",
+                "update": [
+                    "sessionUpdate": "tool_call",
+                    "title": "run_command"
+                ]
+            ]
+        ]
+        let toolChunk = ACPPayloadParser.parseSessionUpdate(toolCall)
+        expect(toolChunk?.statusMessage?.contains("run_command") == true, "parses tool_call title into statusMessage")
+        expectEqual(toolChunk?.textDelta, "", "tool_call does not pollute assistant reply text")
+        expectEqual(toolChunk?.thoughtDelta, "", "tool_call does not pollute thought text")
+
+        let toolUpdate: [String: Any] = [
+            "method": "session/update",
+            "params": [
+                "sessionId": "s1",
+                "update": [
+                    "sessionUpdate": "tool_call_update",
+                    "status": "failed"
+                ]
+            ]
+        ]
+        let updateChunk = ACPPayloadParser.parseSessionUpdate(toolUpdate)
+        expect(updateChunk?.statusMessage != nil, "parses tool_call_update status into statusMessage")
+
+        let permReq: [String: Any] = [
+            "id": 99,
+            "method": "session/request_permission",
+            "params": [
+                "toolCall": ["title": "python3 chart.py"]
+            ]
+        ]
+        let notice = ACPPayloadParser.parsePermissionNotice(permReq)
+        expect(notice?.contains("python3 chart.py") == true, "permission notice names blocked tool")
+        let fallbackNotice = ACPPayloadParser.parsePermissionNotice(["id": 100, "method": "session/request_permission", "params": [:]])
+        expect(fallbackNotice?.isEmpty == false, "permission notice always returns fallback copy")
+
+        expectEqual(ACPTimeoutPolicy.stallTimeoutSeconds(configured: 5), 30, "stall timeout clamps low values to 30s")
+        expectEqual(ACPTimeoutPolicy.stallTimeoutSeconds(configured: 120), 120, "stall timeout preserves configured value")
+        expectEqual(ACPTimeoutPolicy.stallTimeoutSeconds(configured: 9999), 600, "stall timeout clamps high values to 600s")
+        let timeoutMsg = ACPTimeoutPolicy.formatTimeoutMessage(seconds: 120, stderrTail: ["line1", "retrying"])
+        expect(timeoutMsg.contains("120"), "timeout message reports elapsed seconds")
+        expect(timeoutMsg.contains("retrying"), "timeout message appends stderr tail")
+        let cleanTimeoutMsg = ACPTimeoutPolicy.formatTimeoutMessage(seconds: 60, stderrTail: [])
+        expect(cleanTimeoutMsg.contains("60"), "timeout message works without stderr")
+
+        let hinted = ACPContextFormatter.withCapabilityHint("请用图表展示")
+        expect(hinted.contains("请用图表展示"), "capability hint preserves original prompt")
+        expect(hinted.lowercased().contains("mermaid"), "capability hint guides model toward mermaid")
+        expect(hinted.contains("Python") || hinted.contains("脚本"), "capability hint clarifies scripting is disabled")
+        let alreadyHinted = ACPContextFormatter.withCapabilityHint(hinted)
+        expectEqual(alreadyHinted, hinted, "capability hint is idempotent")
+        print("  [PASS] acp_tool_status_and_timeout_policy")
     }
 
     private static func testStdioEndToEndMockSession() throws {

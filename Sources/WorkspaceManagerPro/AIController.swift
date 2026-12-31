@@ -23,6 +23,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
 
     @Published var composerText: String = ""
     @Published var isStreaming: Bool = false
+    @Published var acpLiveStatus: String = ""
     @Published var errorMessage: String? = nil
     @Published var handoffStatus: String = ""
     @Published var handoffNotice: String = ""
@@ -946,6 +947,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         handoffNoticeToken = nil
         sessions[idx].updatedAt = Date().timeIntervalSince1970
         errorMessage = nil
+        acpLiveStatus = ""
         clearMainFollowUps(persistToActiveSession: true)
         store.saveSession(sessions[idx])
     }
@@ -980,6 +982,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
 
         let promptText = raw.isEmpty ? "请帮我分析上述文件内容，总结核心要点。" : raw
         errorMessage = nil
+        acpLiveStatus = ""
         clearMainFollowUps(persistToActiveSession: true)
 
         let chatProvider = sessions[idx].provider
@@ -1045,11 +1048,18 @@ final class AIController: ObservableObject, @unchecked Sendable {
                             self.sessions[sIdx].acpSessionId = nil
                             self.store.saveSession(self.sessions[sIdx])
                         }
+                    },
+                    onACPStatus: { status in
+                        guard self.sessionStreams[sessionId]?.generation == generation else { return }
+                        self.acpLiveStatus = status
                     }
                 ) { thoughtDelta, textDelta, totalTokens, sourcesChunk in
                     DispatchQueue.main.async {
                         guard let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
                         let currentGeneration = self.sessionStreams[sessionId]?.generation ?? -1
+                        if currentGeneration == generation && !textDelta.isEmpty && !self.acpLiveStatus.isEmpty {
+                            self.acpLiveStatus = ""
+                        }
                         guard StreamTranscript.applyDelta(
                             messages: &self.sessions[sIdx].messages,
                             assistantId: assistantId,
@@ -1074,6 +1084,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     self.store.saveSession(self.sessions[sIdx])
                     let replyText = self.sessions[sIdx].messages[mIdx].content
                     guard self.sessionStreams[sessionId]?.generation == generation else { return }
+                    self.acpLiveStatus = ""
                     self.endStream(sessionId: sessionId, generation: generation)
                     // Avoid extra silent quota consumption for follow-ups in ACP mode.
                     if !useACP && (chatProvider == .gemini || chatProvider == .grok),
@@ -1087,6 +1098,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
                        StreamTranscript.settle(messages: &self.sessions[sIdx].messages, assistantId: assistantId) {
                         self.store.saveSession(self.sessions[sIdx])
                     }
+                    self.acpLiveStatus = ""
                     self.endStream(sessionId: sessionId, generation: generation)
                 }
             } catch {
@@ -1099,6 +1111,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
                             self.store.saveSession(self.sessions[sIdx])
                         }
                     }
+                    self.acpLiveStatus = ""
                     self.endStream(sessionId: sessionId, generation: generation)
                     if let acpErr = error as? GeminiACPClientError {
                         self.presentACPNotice(for: acpErr) {
@@ -1420,6 +1433,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
         forceAPIKey: Bool = false,
         onACPSessionCreated: @escaping @MainActor (ACPSessionInfo) -> Void = { _ in },
         onACPSessionInvalidated: @escaping @MainActor () -> Void = {},
+        onACPStatus: @escaping @MainActor (String) -> Void = { _ in },
         onDelta: @escaping @MainActor (_ thinkingDelta: String, _ textDelta: String, _ totalTokens: Int?, _ sources: [AIGroundingSource]) -> Void
     ) async throws {
         switch provider {
@@ -1430,6 +1444,7 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     try await GeminiACPClient.shared.streamPrompt(
                         config: self.config.acpConfig,
                         proxyURL: self.config.proxyURL,
+                        timeoutSeconds: self.config.timeoutSeconds,
                         sessionKey: sessionKey,
                         existingACPSessionId: sid,
                         cwd: cwd,
@@ -1437,7 +1452,8 @@ final class AIController: ObservableObject, @unchecked Sendable {
                         thinkingLevel: thinking,
                         text: text,
                         attachmentPaths: attPaths,
-                        onSessionCreated: onACPSessionCreated
+                        onSessionCreated: onACPSessionCreated,
+                        onStatus: onACPStatus
                     ) { thought, textChunk in
                         onDelta(thought, textChunk, nil, [])
                     }
@@ -1449,11 +1465,11 @@ final class AIController: ObservableObject, @unchecked Sendable {
                     } catch GeminiACPClientError.sessionNotFound {
                         await onACPSessionInvalidated()
                         let boot = ACPContextFormatter.bootstrapPrompt(from: history)
-                        try await sendOnce(nil, boot.text, boot.attachmentPaths)
+                        try await sendOnce(nil, ACPContextFormatter.withCapabilityHint(boot.text), boot.attachmentPaths)
                     }
                 } else {
                     let boot = ACPContextFormatter.bootstrapPrompt(from: history)
-                    try await sendOnce(nil, boot.text, boot.attachmentPaths)
+                    try await sendOnce(nil, ACPContextFormatter.withCapabilityHint(boot.text), boot.attachmentPaths)
                 }
             } else {
                 try await GeminiClient.streamGenerateContent(

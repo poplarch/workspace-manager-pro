@@ -264,11 +264,13 @@ public struct ACPStreamChunk: Equatable, Sendable {
     public let sessionId: String
     public let thoughtDelta: String
     public let textDelta: String
+    public let statusMessage: String?
 
-    public init(sessionId: String, thoughtDelta: String, textDelta: String) {
+    public init(sessionId: String, thoughtDelta: String, textDelta: String, statusMessage: String? = nil) {
         self.sessionId = sessionId
         self.thoughtDelta = thoughtDelta
         self.textDelta = textDelta
+        self.statusMessage = statusMessage
     }
 }
 
@@ -406,6 +408,19 @@ public enum ACPPayloadParser {
             return nil
         }
         let kind = (update["sessionUpdate"] as? String) ?? (update["type"] as? String) ?? ""
+        if kind == "tool_call" || kind == "tool_call_update" {
+            let title = (update["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let status = (update["status"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let msg: String
+            if let title, !title.isEmpty {
+                msg = (status?.isEmpty == false) ? "工具：\(title)（\(status!)）" : "正在调用工具：\(title)"
+            } else if let status, !status.isEmpty {
+                msg = "工具状态：\(status)"
+            } else {
+                msg = "正在调用工具…"
+            }
+            return ACPStreamChunk(sessionId: sessionId, thoughtDelta: "", textDelta: "", statusMessage: msg)
+        }
         let text: String
         if let contentObj = update["content"] as? [String: Any],
            let nested = contentObj["text"] as? String {
@@ -424,6 +439,20 @@ public enum ACPPayloadParser {
         default:
             return nil
         }
+    }
+
+    public static func parsePermissionNotice(_ json: [String: Any]) -> String? {
+        guard (json["method"] as? String) == "session/request_permission" else { return nil }
+        let params = json["params"] as? [String: Any]
+        let toolCall = params?["toolCall"] as? [String: Any]
+        let rawName = (toolCall?["title"] as? String)
+            ?? (params?["tool"] as? String)
+            ?? (params?["name"] as? String)
+        let name = rawName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty {
+            return "已拦截本地工具请求（\(name)），请直接用文字或 Mermaid 输出。"
+        }
+        return "已拦截本地工具/命令执行请求。"
     }
 
     public static func parseError(_ json: [String: Any]) -> (code: Int?, message: String)? {
@@ -649,7 +678,34 @@ public enum ACPAlertPolicy {
     }
 }
 
+public enum ACPTimeoutPolicy {
+    public static let cancelGraceSeconds: TimeInterval = 1.5
+
+    public static func stallTimeoutSeconds(configured: Int) -> TimeInterval {
+        TimeInterval(max(30, min(600, configured)))
+    }
+
+    public static func formatTimeoutMessage(seconds: Int, stderrTail: [String]) -> String {
+        let clamped = max(30, min(600, seconds))
+        let base = "ACP 超过 \(clamped) 秒未收到新响应，已自动停止本次请求。可尝试重试或切换其他模型。"
+        let tail = stderrTail.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.suffix(3)
+        guard !tail.isEmpty else { return base }
+        return "\(base)\n诊断日志：\(tail.joined(separator: " | "))"
+    }
+}
+
 public enum ACPContextFormatter {
+    public static let capabilityHint = "环境说明：当前为纯对话阅读端，不支持执行本地 Python/Shell 脚本或写入图片文件；如需图表，请直接输出标准 mermaid Markdown 代码块。"
+
+    public static func withCapabilityHint(_ text: String) -> String {
+        if text.contains(capabilityHint) {
+            return text
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return capabilityHint }
+        return "\(capabilityHint)\n\n\(text)"
+    }
+
     /// Formats outbound messages into a single prompt string when bootstrapping a fresh ACP session
     /// (for example after switching from API Key/Grok or recovering from a terminated process).
     public static func bootstrapPrompt(from history: [AIMessage]) -> (text: String, attachmentPaths: [String]) {

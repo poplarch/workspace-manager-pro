@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.3.2"
+public let APP_VERSION = "1.3.3"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,17 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.3.3",
+        date: "2026-12-31",
+        items: [
+            "Mermaid 图表渲染稳定性修复：流式输出期间暂缓渲染并显示「正在生成图表…」，流式结束自动触发最终渲染；清理失败渲染残留的 `#d<id>` 错误节点，增加 `takeSnapshot` 瞬态重试与 `WebContent` 崩毁/失败自动重建，失败时右上角提供「重试」按钮。",
+            "ACP 无应答与卡死修复：新增按 `config.timeoutSeconds` 计时的空闲超时看门狗（含 `stderr` 诊断摘要）与 `cancel` 1.5s 兜底释放；透出 `tool_call` 与权限拦截实时状态（不污染正文）；新建 ACP 会话自动附加纯对话能力边界说明，引导图表直接输出 `mermaid` 代码块。",
+            "Markdown 宽表格自适应与 `1:1 原宽` 切换：5 列及以上表格默认按页面宽度自适应排布且不裁切右侧列，紧凑内边距收至 `10pt`；被显著压缩时右上角提供「`1:1 原宽` / 适应宽度」一键切换。",
+            "设置页初始焦点与 `Esc` 修复：初次打开设置窗口不再自动聚焦字号输入框，移除数字步进器上的 `Esc` 清空逻辑，按 `Esc` 不再误清字号。",
+            "TDD 测试与门禁扩展：新增 `diagram_streaming_render_policy`、`acp_tool_status_and_timeout_policy`、宽表格 `planTableDisplay` 断言及源码级守卫，全部 14 组测试套件通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.3.2",
         date: "2026-12-31",

@@ -156,6 +156,7 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
         win.backgroundColor = .clear
         win.ignoresMouseEvents = true
         win.hasShadow = false
+        win.isReleasedWhenClosed = false
         win.isExcludedFromWindowsMenu = true
         win.identifier = NSUserInterfaceItemIdentifier(Self.windowIdentifier)
         win.collectionBehavior = [.transient, .ignoresCycle, .stationary]
@@ -216,6 +217,7 @@ final class DiagramRenderWorker: NSObject, WKNavigationDelegate {
         isLoading = false
         webView?.navigationDelegate = nil
         webView = nil
+        window?.orderOut(nil)
         window?.close()
         window = nil
         let waiters = readyWaiters

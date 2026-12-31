@@ -229,6 +229,15 @@ extension AIAssistantView {
                 menu.addItem(ActionMenuItem(session.isArchived ? "取消归档" : "归档", symbol: session.isArchived ? "tray.and.arrow.up" : "archivebox") {
                     ai.toggleArchiveSession(session.id)
                 })
+                if !session.messages.isEmpty {
+                    menu.addItem(.separator())
+                    menu.addItem(ActionMenuItem("导出为 Markdown…", symbol: "doc.plaintext") {
+                        SessionExportService.exportMarkdown(session: session, state: state)
+                    })
+                    menu.addItem(ActionMenuItem("导出为 PDF…", symbol: "doc.richtext") {
+                        SessionExportService.exportPDF(session: session, state: state)
+                    })
+                }
                 menu.addItem(.separator())
                 menu.addItem(ActionMenuItem("删除会话", symbol: "trash") {
                     let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -40,7 +40,7 @@ A native macOS file workspace manager and **AI knowledge assistant** (macOS 13.0
 - **Read links beside the chat**: Links in answers and citations open in a right-hand preview, mobile layout by default, with a desktop switch and an option to open in the system browser. The conversation column makes room while the preview is open.
 - **Long sessions**: A question rail stays on the left. Switching history does not reparse unchanged messages. Crossing providers can attach a summary or switch directly.
 - **Global search, in-chat find & 7-day Trash**: Press `⌘K` to search across all AI session titles, messages, and attachments and jump straight to the first match; press `⌘F` inside a session for `1/N` orange active-match highlighting; deleted sessions move to a 7-day "Recently Deleted" list with instant `⌘Z` undo.
-- **Rich rendering & updates**: Mermaid diagrams, KaTeX math, highlighted code, video cards, and follow-up suggestions. Gemini and Grok secrets stay in the login keychain, not in session files. Built-in **GitHub Releases auto-updater** lets you download and overwrite-install new releases in one click.
+- **Rich rendering, export & updates**: Mermaid diagrams (streaming-safe with retry), KaTeX math, highlighted code, adaptive wide tables with `1:1` toggle, video cards, follow-up suggestions, and **full-session export to Markdown (cross-platform `## 目录`, explicit anchors & clean outline hierarchy) or paginated A4 vector PDF (high-contrast 2-up charts + UTF-16BE bookmarks, excluding thinking blocks)**. Gemini and Grok secrets stay in the login keychain, not in session files. Built-in **GitHub Releases auto-updater** lets you download and overwrite-install new releases in one click.
 
 ### 5. Dual Themes & Keyboard-First Workflow
 - **Refined desktop UX**: Features **Antigravity-style sidebar hover preview cards** (instant warm-glide across sibling items), **unified macOS Settings-style dialogs**, **titlebar double-click maximize/restore**, exact window geometry persistence, and snappy `350ms` tooltips with right-aligned context-menu shortcuts.
@@ -113,7 +113,7 @@ Press `⌘?` inside the app for the complete shortcut reference.
 Requires macOS 13+ and Xcode Command Line Tools (Swift 5.9+):
 
 ```bash
-# Run all 13 automated test suites & regression gates
+# Run all 15 automated test suites & regression gates
 swift run --build-system native WorkspaceManagerCoreTestRunner
 
 # Build Universal Binary (.app + .dmg)

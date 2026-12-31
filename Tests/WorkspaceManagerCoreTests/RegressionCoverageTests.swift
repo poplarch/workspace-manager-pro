@@ -392,10 +392,12 @@ enum RegressionCoverageTests {
         expect(workerSource.contains("webViewWebContentProcessDidTerminate"), "DiagramRenderWorker.swift must recover when WebContent terminates")
         expect(workerSource.contains("resetWorker()"), "DiagramRenderWorker.swift must reset dead webView so future renders can recover")
         expect(workerSource.contains("'d' + id"), "DiagramRenderWorker.swift must remove leaked Mermaid error DOM nodes (#d<id>)")
-        // MermaidDiagramCardView must defer renders during streaming and offer a retry path on failure
+        // MermaidDiagramCardView must defer renders during streaming, pass explicit new values from onChange, and offer retry
         let mermaidSource = (try? String(contentsOf: proDir.appendingPathComponent("MermaidViews.swift"), encoding: .utf8)) ?? ""
         expect(mermaidSource.contains("shouldAttemptMermaidRender"), "MermaidViews.swift must gate renders while streaming")
         expect(mermaidSource.contains("Text(\"重试\")"), "MermaidViews.swift must provide a Retry button when renderFailed")
+        expect(mermaidSource.contains("triggerWorkerRenderIfNeeded(code:"), "MermaidViews.swift must pass explicit (code:isDark:isStreaming:) to avoid stale SwiftUI onChange self reads")
+        expect(mermaidSource.contains("state.latestIsStreaming = nowStreaming"), "MermaidViews.swift must sync latestIsStreaming inside onChange")
         // CHANGELOG.md top header matches APP_VERSION
         let changelogURL = repoRoot.appendingPathComponent("CHANGELOG.md")
         let changelogText = (try? String(contentsOf: changelogURL, encoding: .utf8)) ?? ""

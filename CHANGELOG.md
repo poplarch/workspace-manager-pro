@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v1.3.4 (2026-12-31)
+
+- **会话完整导出为 Markdown 与分页 A4 PDF（不含思考过程）**：在左侧会话右键菜单与聊天区右上角 `…` 菜单新增「导出为 Markdown…」与「导出为 PDF…」；默认仅导出附件文件名与大小（不泄露本地绝对路径），过滤危险 URL 协议。
+- **Markdown 跨平台目录与纯净大纲树**：顶部自动生成可点击 `## 目录` + `<a id="qN"></a>` 显式锚点（适配 GitHub / Typora / Obsidian / VS Code / Notion），每个提问使用 `## 提问 N` 标题；代码块感知将 AI 回复小标题对齐至 `###` 起（跳过 `` ``` `` 与 `~~~` 注释），「助手」与「参考来源」不进入大纲树。
+- **真正 A4 自动分页矢量 PDF + 中文自动书签**：使用独立离屏 `WKWebView` 与静默 `NSPrintOperation` 输出标准 A4 多页矢量 PDF（对称页边距、强制白底印刷风、跨页重复表头、防腰斩）；绕开 macOS `PDFKit.write(to:)` 丢失 `/Outlines` 的问题，采用 ISO 32000-1 标准 PDF 增量更新无损写入 UTF-16BE 中文书签目录，支持预览侧栏一键跳转。
+- **PDF 图表混排与配色优化**：连续 `xychart-beta` 自动排成双列并排网格、合理限高避免巨幅留白、标题与图表绑定（`.wmp-keep-together`）杜绝孤立标题；配置高对比度 `xyChart` 印刷色板（宝蓝/深红/翠绿/琥珀/紫），并解码 Mermaid v11 图例 `&lt;` / `&gt;` 双重转义。
+- **稳定性与崩溃修复**：修复流式结束时 Mermaid `onChange(of: isStreaming)` 读取旧 `self.isStreaming` 快照导致卡在「正在渲染图表…」的问题；为 `SessionPDFRenderer` 与 `DiagramRenderWorker` 离屏窗口补齐 `isReleasedWhenClosed = false`，根除 ARC 双重释放 `SIGSEGV` 崩溃。
+- **TDD 测试套件扩展**：新增第 15 组测试套件 `SessionExportTests`（文件名清理、HTML/URL 安全、Markdown 目录与大纲对齐、中文 PDF 书签回读、窗口生命周期与源码门禁），全部 15 组测试套件通过。
+
 ## v1.3.3 (2026-12-31)
 
 - **Mermaid 图表渲染稳定性修复**：流式输出期间暂缓渲染并显示「正在生成图表…」，流式结束自动触发最终渲染；JS `finally` 清理失败渲染残留的 `#d<id>` 错误节点，记录 JS/快照错误日志，增加 `takeSnapshot` 瞬态重试与 `WebContent` 崩毁/导航失败自动重建，失败时右上角提供「重试」按钮。

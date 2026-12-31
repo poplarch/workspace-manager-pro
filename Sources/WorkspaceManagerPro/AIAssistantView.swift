@@ -255,6 +255,17 @@ struct AIAssistantView: View {
 
                 if let s = session, !s.messages.isEmpty {
                     Menu {
+                        Button {
+                            SessionExportService.exportMarkdown(session: s, state: state)
+                        } label: {
+                            Label("导出为 Markdown…", systemImage: "doc.plaintext")
+                        }
+                        Button {
+                            SessionExportService.exportPDF(session: s, state: state)
+                        } label: {
+                            Label("导出为 PDF…", systemImage: "doc.richtext")
+                        }
+                        Divider()
                         Button(role: .destructive) {
                             ai.clearCurrentSessionMessages()
                         } label: {

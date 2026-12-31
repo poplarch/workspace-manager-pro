@@ -56,6 +56,10 @@ private final class MermaidCardState: ObservableObject {
     @Published var renderFailed: Bool = false
     @Published var copied: Bool = false
     var loadedKey: String = ""
+    // Non-@Published mirrors so SwiftUI onChange closures never read stale struct-captured `self.*` values.
+    var latestCode: String = ""
+    var latestIsDark: Bool = false
+    var latestIsStreaming: Bool = false
 }
 
 struct MermaidDiagramCardView: View {
@@ -69,6 +73,11 @@ struct MermaidDiagramCardView: View {
     private static let maxInlineFitHeight: CGFloat = 620
 
     var body: some View {
+        let _ = {
+            state.latestCode = code
+            state.latestIsDark = palette.isDark
+            state.latestIsStreaming = isStreaming
+        }()
         let cached = MermaidSVGCache.get(code: code, isDark: palette.isDark)
         let displayImage = state.renderedImage ?? cached?.image
         let plan: ChineseTypography.DiagramDisplayPlan? = displayImage.map {
@@ -116,7 +125,7 @@ struct MermaidDiagramCardView: View {
                         state.renderFailed = false
                         state.showSource = false
                         state.loadedKey = ""
-                        triggerWorkerRenderIfNeeded()
+                        triggerWorkerRenderIfNeeded(code: state.latestCode, isDark: state.latestIsDark, isStreaming: state.latestIsStreaming)
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "arrow.clockwise")
@@ -157,7 +166,7 @@ struct MermaidDiagramCardView: View {
                         state.renderFailed = false
                         state.showSource = false
                         state.loadedKey = ""
-                        triggerWorkerRenderIfNeeded()
+                        triggerWorkerRenderIfNeeded(code: state.latestCode, isDark: state.latestIsDark, isStreaming: state.latestIsStreaming)
                     } else {
                         state.showSource.toggle()
                     }
@@ -277,22 +286,28 @@ struct MermaidDiagramCardView: View {
         }
         .transaction { $0.animation = nil }
         .onAppear {
-            triggerWorkerRenderIfNeeded()
+            state.latestCode = code
+            state.latestIsDark = palette.isDark
+            state.latestIsStreaming = isStreaming
+            triggerWorkerRenderIfNeeded(code: code, isDark: palette.isDark, isStreaming: isStreaming)
         }
-        .onChange(of: code) { _ in
+        .onChange(of: code) { newCode in
+            state.latestCode = newCode
             state.renderFailed = false
-            triggerWorkerRenderIfNeeded()
+            triggerWorkerRenderIfNeeded(code: newCode, isDark: state.latestIsDark, isStreaming: state.latestIsStreaming)
         }
-        .onChange(of: palette.isDark) { _ in
+        .onChange(of: palette.isDark) { newIsDark in
+            state.latestIsDark = newIsDark
             state.renderFailed = false
-            triggerWorkerRenderIfNeeded()
+            triggerWorkerRenderIfNeeded(code: state.latestCode, isDark: newIsDark, isStreaming: state.latestIsStreaming)
         }
         .onChange(of: isStreaming) { nowStreaming in
-            let hasImage = (state.renderedImage ?? MermaidSVGCache.get(code: code, isDark: palette.isDark)?.image) != nil
+            state.latestIsStreaming = nowStreaming
+            let hasImage = (state.renderedImage ?? MermaidSVGCache.get(code: state.latestCode, isDark: state.latestIsDark)?.image) != nil
             if ChineseTypography.shouldRetryMermaidOnTransition(wasStreaming: !nowStreaming, isStreaming: nowStreaming, hasImage: hasImage) {
                 state.renderFailed = false
                 state.loadedKey = ""
-                triggerWorkerRenderIfNeeded()
+                triggerWorkerRenderIfNeeded(code: state.latestCode, isDark: state.latestIsDark, isStreaming: nowStreaming)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -302,21 +317,19 @@ struct MermaidDiagramCardView: View {
         )
     }
 
-    private func triggerWorkerRenderIfNeeded() {
-        let key = "\(palette.isDark ? 1 : 0)|\(code.hashValue)|\(code.count)"
+    private func triggerWorkerRenderIfNeeded(code codeSnap: String, isDark isDarkSnap: Bool, isStreaming streamingNow: Bool) {
+        let key = "\(isDarkSnap ? 1 : 0)|\(codeSnap.hashValue)|\(codeSnap.count)"
         // Avoid mutating @Published state on cache hits — body already renders the cached NSImage on frame 1.
-        if MermaidSVGCache.get(code: code, isDark: palette.isDark)?.image != nil {
+        if MermaidSVGCache.get(code: codeSnap, isDark: isDarkSnap)?.image != nil {
             state.loadedKey = key
             return
         }
-        guard ChineseTypography.shouldAttemptMermaidRender(code: code, isStreaming: isStreaming) else {
+        guard ChineseTypography.shouldAttemptMermaidRender(code: codeSnap, isStreaming: streamingNow) else {
             return
         }
         if state.loadedKey == key && state.isLoading { return }
         state.loadedKey = key
         state.isLoading = true
-        let codeSnap = code
-        let isDarkSnap = palette.isDark
         let initOpts = MermaidWebView.mermaidInitOptions(isDark: isDarkSnap)
         let extraCSS = MermaidWebView.mermaidExtraCSS(isDark: isDarkSnap)
         let cardState = state

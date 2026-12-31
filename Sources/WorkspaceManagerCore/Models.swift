@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.3.3"
+public let APP_VERSION = "1.3.4"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,18 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.3.4",
+        date: "2026-12-31",
+        items: [
+            "会话完整导出为 Markdown 与分页 A4 PDF（不含思考过程）：侧栏右键与聊天区 `…` 菜单新增「导出为 Markdown…」与「导出为 PDF…」，空会话自动隐藏；默认不泄露本地附件绝对路径。",
+            "Markdown 跨平台目录与纯净大纲树：顶部生成可点击 `## 目录` 与显式锚点 `<a id=\"qN\"></a>`（适配 GitHub / Typora / Obsidian / VS Code / Notion），每个提问作为 `## 提问 N` 标题；代码块感知将 AI 回复小标题对齐到 `###` 起，不改写代码注释，「助手」与「参考来源」不污染大纲树。",
+            "A4 分页矢量 PDF + 中文自动书签：通过独立离屏 `WKWebView` 与静默 `NSPrintOperation` 输出标准 A4 多页矢量 PDF（每页对称留白、表头跨页重复、强制亮色印刷风）；通过 ISO 32000-1 增量更新无损写入 UTF-16BE 中文 `/Outlines` 书签，打开「预览」侧栏目录即可按提问一键跳转。",
+            "PDF 图表混排与配色优化：连续 `xychart-beta` 自动排成双列并排网格、限高防巨幅留白、标题与图表绑定（`.wmp-keep-together`）杜绝孤立标题；配置高对比印刷色板 `plotColorPalette` 并解码 Mermaid v11 图例 `&lt;` / `&gt;` 双重转义。",
+            "稳定性修复：修复流式结束时 Mermaid `onChange(of: isStreaming)` 读取旧 `self.isStreaming` 导致卡在「正在渲染图表…」的问题；为 `SessionPDFRenderer` 与 `DiagramRenderWorker` 离屏 `NSWindow` 设置 `isReleasedWhenClosed = false`，彻底根除关闭窗口触发的 `objc_release` 双重释放崩溃。",
+            "TDD 测试套件扩展：新增第 15 组测试套件 `SessionExportTests`（文件名清理、XSS/URL 防护、Markdown 目录与大纲对齐、中文 PDF 书签回读校验、崩溃防护与源码门禁），全部 15 组测试套件通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.3.3",
         date: "2026-12-31",

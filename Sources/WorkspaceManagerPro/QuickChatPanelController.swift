@@ -404,7 +404,7 @@ struct QuickChatPanelView: View {
                                     Spacer()
                                     Button("前往配置") {
                                         onClose()
-                                        state.settingsInitialPage = 3
+                                        state.settingsInitialPage = SettingsTab.accounts.rawValue
                                         state.showSettingsSheet = true
                                     }
                                     .buttonStyle(CardButtonStyle(palette: pal, fontSize: 11.5, height: 24))

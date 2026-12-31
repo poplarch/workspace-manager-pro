@@ -129,7 +129,7 @@ final class AppState: ObservableObject {
         self.sidebarWidth = CGFloat(max(160, min(600, repo.config.sidebarWidth)))
         self.ai.onOpenAISettingsRequested = { [weak self] in
             guard let self = self else { return }
-            self.settingsInitialPage = 3
+            self.settingsInitialPage = SettingsTab.accounts.rawValue
             self.showSettingsSheet = true
             self.bringToFront()
         }

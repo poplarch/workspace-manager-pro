@@ -43,6 +43,9 @@ struct TestRunner {
         print("Running RegressionCoverageTests...")
         try RegressionCoverageTests.run()
 
-        print("ALL 13 TEST SUITES PASSED!")
+        print("Running SettingsLayoutTests...")
+        try SettingsLayoutTests.run()
+
+        print("ALL 14 TEST SUITES PASSED!")
     }
 }

@@ -34,28 +34,23 @@ enum GeminiClient {
         cfg.timeoutIntervalForRequest = timeout
         cfg.timeoutIntervalForResource = max(timeout * 2, 300)
 
-        let rawProxy = proxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rawProxy.isEmpty {
-            let normalized = rawProxy.contains("://") ? rawProxy : "http://\(rawProxy)"
-            if let url = URL(string: normalized), let host = url.host, !host.isEmpty {
-                let scheme = (url.scheme ?? "http").lowercased()
-                let port = url.port ?? (scheme.hasPrefix("socks") ? 1080 : 7890)
-                if scheme.hasPrefix("socks") {
-                    cfg.connectionProxyDictionary = [
-                        kCFNetworkProxiesSOCKSEnable as String: 1,
-                        kCFNetworkProxiesSOCKSProxy as String: host,
-                        kCFNetworkProxiesSOCKSPort as String: port
-                    ]
-                } else {
-                    cfg.connectionProxyDictionary = [
-                        kCFNetworkProxiesHTTPEnable as String: 1,
-                        kCFNetworkProxiesHTTPProxy as String: host,
-                        kCFNetworkProxiesHTTPPort as String: port,
-                        kCFNetworkProxiesHTTPSEnable as String: 1,
-                        kCFNetworkProxiesHTTPSProxy as String: host,
-                        kCFNetworkProxiesHTTPSPort as String: port
-                    ]
-                }
+        let parsedProxy = SettingsLayoutPolicy.parseProxyURL(proxyURL)
+        if case .proxy(let scheme, let host, let port, _) = parsedProxy {
+            if scheme.hasPrefix("socks") {
+                cfg.connectionProxyDictionary = [
+                    kCFNetworkProxiesSOCKSEnable as String: 1,
+                    kCFNetworkProxiesSOCKSProxy as String: host,
+                    kCFNetworkProxiesSOCKSPort as String: port
+                ]
+            } else {
+                cfg.connectionProxyDictionary = [
+                    kCFNetworkProxiesHTTPEnable as String: 1,
+                    kCFNetworkProxiesHTTPProxy as String: host,
+                    kCFNetworkProxiesHTTPPort as String: port,
+                    kCFNetworkProxiesHTTPSEnable as String: 1,
+                    kCFNetworkProxiesHTTPSProxy as String: host,
+                    kCFNetworkProxiesHTTPSPort as String: port
+                ]
             }
         }
         return URLSession(configuration: cfg)
@@ -375,7 +370,11 @@ enum GeminiClient {
         proxyURL: String,
         targetURLString: String = "https://www.google.com",
         timeoutSeconds: Int = 10
-    ) async throws -> (statusCode: Int, latencyMs: Int) {
+    ) async throws -> (statusCode: Int, latencyMs: Int, proxy: ProxyValidationResult) {
+        let parsedProxy = SettingsLayoutPolicy.parseProxyURL(proxyURL)
+        if case .invalid(let message) = parsedProxy {
+            throw NSError(domain: "ProxyTest", code: -2, userInfo: [NSLocalizedDescriptionKey: message])
+        }
         guard let url = URL(string: targetURLString) else {
             throw NSError(domain: "ProxyTest", code: -1, userInfo: [NSLocalizedDescriptionKey: "测试地址无效"])
         }
@@ -392,7 +391,7 @@ enum GeminiClient {
             guard (200...399).contains(code) else {
                 throw NSError(domain: "ProxyTest", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"])
             }
-            return (code, max(1, ms))
+            return (code, max(1, ms), parsedProxy)
         } catch {
             // Some proxies reject HEAD; retry once with GET before reporting failure.
             var getReq = req
@@ -403,7 +402,7 @@ enum GeminiClient {
             guard (200...399).contains(code) else {
                 throw NSError(domain: "ProxyTest", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"])
             }
-            return (code, max(1, ms))
+            return (code, max(1, ms), parsedProxy)
         }
     }
 }

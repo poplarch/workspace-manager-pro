@@ -1,6 +1,6 @@
 import Foundation
 
-public let APP_VERSION = "1.3.1"
+public let APP_VERSION = "1.3.2"
 
 public struct ChangelogEntry: Identifiable, Equatable {
     public let id: String
@@ -17,6 +17,16 @@ public struct ChangelogEntry: Identifiable, Equatable {
 }
 
 public let CHANGELOG_ENTRIES: [ChangelogEntry] = [
+    ChangelogEntry(
+        version: "1.3.2",
+        date: "2026-12-31",
+        items: [
+            "设置界面全面重构（Glosslet 风格顶部图标 Tab + 6 个一屏免滚动页）：拆分为「通用 / 工作区 / 热键 / 模型 / 账号与密钥 / 网络与提示」，释放侧栏宽度并保持统一 `#FAFAFB` / `bgCard` 视觉体系。",
+            "新增「模型」全宽一览表格：集中展示可用模型、来源（订阅 / API）、动态思考档位、服务商、模型 ID 与默认标记，支持服务商筛选、单击选中、双击设为默认与一键「同步模型」。",
+            "代理严格校验与明确通道提示：新增 `SettingsLayoutPolicy.parseProxyURL`（非法格式测试前直接报错，杜绝静默回退直连/TUN），测试成功明确区分「代理可用 (host:port)」与「系统网络可用」。",
+            "TDD 自动化测试扩展：新增第 14 组测试套件 `SettingsLayoutTests`（9 组断言覆盖 6 页契约、模型聚合去重、思考档位摘要、代理校验与通道文案），为 `AIProvider` 补充 `Sendable`，全部 14 组测试套件与发布门禁通过。"
+        ]
+    ),
     ChangelogEntry(
         version: "1.3.1",
         date: "2026-12-31",

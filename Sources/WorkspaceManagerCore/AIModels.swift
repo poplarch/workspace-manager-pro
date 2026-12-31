@@ -189,7 +189,7 @@ public struct AIMessage: Identifiable, Codable, Hashable {
     }
 }
 
-public enum AIProvider: String, Codable, Hashable, CaseIterable {
+public enum AIProvider: String, Codable, Hashable, CaseIterable, Sendable {
     case gemini
     case grok
 

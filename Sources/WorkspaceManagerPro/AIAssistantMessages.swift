@@ -28,7 +28,7 @@ extension AIAssistantView {
             if !ai.geminiReady && !ai.grokReady {
                 HStack(spacing: 8) {
                     Button {
-                        state.settingsInitialPage = 3
+                        state.settingsInitialPage = SettingsTab.accounts.rawValue
                         state.showSettingsSheet = true
                     } label: {
                         Label("配置 AI（推荐订阅）", systemImage: "slider.horizontal.3")

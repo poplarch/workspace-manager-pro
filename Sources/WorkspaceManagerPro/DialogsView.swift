@@ -1,8 +1,9 @@
+import AppKit
 import SwiftUI
 import WorkspaceManagerCore
 
 private final class SettingsDraft: ObservableObject {
-    @Published var selectedPage: Int = 0
+    @Published var selectedTab: SettingsTab = .general
     @Published var fontSize: Int
     @Published var themeMode: String
     @Published var darkStartHour: Int
@@ -42,7 +43,14 @@ private final class SettingsDraft: ObservableObject {
     @Published var aiTestStatus: String = ""
     @Published var aiTesting: Bool = false
     @Published var aiProxyTestStatus: String = ""
+    @Published var aiProxyTestOK: Bool = false
     @Published var aiProxyTesting: Bool = false
+
+    // Models table state (Glosslet-inspired single-screen overview)
+    @Published var modelFilter: SettingsModelFilter = .all
+    @Published var selectedModelRowId: String? = nil
+    @Published var modelSyncBusy: Bool = false
+    @Published var modelSyncStatus: String = ""
 
     init(config c: AppConfig, aiConfig: AIConfig, apiKey: String, grokAPIKey: String) {
         self.fontSize = c.fontSize
@@ -98,65 +106,65 @@ struct SettingsDialogView: View {
     var body: some View {
         let pal = state.palette
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                // Sidebar (macOS System Settings style)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("设置")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(hex: pal.textMuted))
-                        .padding(.horizontal, 10)
-                        .padding(.top, 4)
-                        .padding(.bottom, 6)
-
-                    navCategoryRow(idx: 0, icon: "paintbrush.fill", tint: "#3B82F6", title: "外观与主题", pal: pal)
-                    navCategoryRow(idx: 1, icon: "folder.fill", tint: "#0EA5E9", title: "会话与恢复", pal: pal)
-                    navCategoryRow(idx: 2, icon: "gearshape.fill", tint: "#64748B", title: "系统与热键", pal: pal)
-                    navCategoryRow(idx: 3, icon: "sparkles", tint: "#8B5CF6", title: "AI 与模型", pal: pal)
-
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 14)
-                .frame(width: 192)
-                .frame(maxHeight: .infinity)
-                .background(Color(hex: pal.isDark ? pal.bgWin : "#F5F6F8"))
-
-                Rectangle()
-                    .fill(Color(hex: pal.divider))
-                    .frame(width: 1)
-
-                // Detail Content
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 20) {
-                        pageHeader(pal: pal)
-
-                        switch draft.selectedPage {
-                        case 0: appearancePage(pal: pal)
-                        case 1: sessionPage(pal: pal)
-                        case 2: systemPage(pal: pal)
-                        default: aiPage(pal: pal)
-                        }
+            // Glosslet-inspired monochrome top icon tab bar (frees full horizontal space)
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    ForEach(SettingsTab.allCases) { tab in
+                        topIconTabButton(tab, pal: pal)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+            .background(Color(hex: pal.bgCard))
 
             Rectangle()
                 .fill(Color(hex: pal.divider))
                 .frame(height: 1)
 
-            // Footer action bar
+            // Focused single-screen page content
+            Group {
+                if draft.selectedTab == .models {
+                    modelsPage(pal: pal)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 18)
+                } else {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            switch draft.selectedTab {
+                            case .general: generalPage(pal: pal)
+                            case .workspace: workspacePage(pal: pal)
+                            case .hotkeys: hotkeysPage(pal: pal)
+                            case .models: EmptyView()
+                            case .accounts: accountsPage(pal: pal)
+                            case .network: networkPage(pal: pal)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(hex: pal.isDark ? pal.bgCard : "#FAFAFB"))
+
+            Rectangle()
+                .fill(Color(hex: pal.divider))
+                .frame(height: 1)
+
+            // Unified footer action bar
             HStack(spacing: 10) {
                 Text("工作区管理器 Pro · v\(APP_VERSION)")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(Color(hex: pal.textMuted))
                 Spacer()
                 Button("取消") { dismiss() }
                     .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12.5, height: 28))
+                    .keyboardShortcut(.cancelAction)
                 Button("保存设置") { saveAndClose() }
                     .buttonStyle(PrimaryButtonStyle(palette: pal, fontSize: 12.5, height: 28))
             }
@@ -164,11 +172,11 @@ struct SettingsDialogView: View {
             .padding(.vertical, 12)
             .background(Color(hex: pal.bgCard))
         }
-        .frame(width: 820, height: 560)
+        .frame(width: SettingsLayoutPolicy.windowWidth, height: SettingsLayoutPolicy.windowHeight)
         .background(Color(hex: pal.bgWin))
         .onAppear {
             if let page = state.settingsInitialPage {
-                draft.selectedPage = page
+                draft.selectedTab = SettingsTab.resolvedTab(from: page)
                 state.settingsInitialPage = nil
             }
         }
@@ -176,54 +184,34 @@ struct SettingsDialogView: View {
     }
 
     @ViewBuilder
-    private func pageHeader(pal: ThemePalette) -> some View {
-        let meta: (title: String, subtitle: String) = {
-            switch draft.selectedPage {
-            case 0: return ("外观与主题", "字号、主题与启动行为")
-            case 1: return ("会话与恢复", "历史记录、自动备份与批量恢复")
-            case 2: return ("系统与热键", "快捷键、窗口行为、日志与更新")
-            default: return ("AI 与模型", "AI 服务、账号凭据、代理与快捷提问")
-            }
-        }()
-
-        VStack(alignment: .leading, spacing: 3) {
-            Text(meta.title)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color(hex: pal.textStrong))
-            Text(meta.subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(Color(hex: pal.textSec))
-        }
-        .padding(.bottom, 2)
-    }
-
-    @ViewBuilder
-    private func navCategoryRow(idx: Int, icon: String, tint: String, title: String, pal: ThemePalette) -> some View {
-        let active = draft.selectedPage == idx
+    private func topIconTabButton(_ tab: SettingsTab, pal: ThemePalette) -> some View {
+        let active = draft.selectedTab == tab
         Button {
-            draft.selectedPage = idx
+            draft.selectedTab = tab
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 22, height: 22)
-                    .background(Color(hex: tint))
-                    .cornerRadius(6)
-                Text(title)
-                    .font(.system(size: 13, weight: active ? .semibold : .regular))
-                    .foregroundStyle(Color(hex: active ? pal.textStrong : pal.text))
-                Spacer()
+            VStack(spacing: 4) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 17, weight: active ? .semibold : .regular))
+                    .foregroundStyle(Color(hex: active ? pal.accentText : pal.textSec))
+                    .frame(height: 20)
+                Text(tab.title)
+                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+                    .foregroundStyle(Color(hex: active ? pal.accentText : pal.textSec))
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(active ? Color(hex: pal.accentTint) : Color.clear)
-            .cornerRadius(7)
+            .frame(minWidth: 82, minHeight: 50)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(active ? Color(hex: pal.accentTint) : Color.clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
     }
+
+    // MARK: - Shared Grouped Section Helpers
 
     @ViewBuilder
     private func settingsSection<Content: View>(
@@ -267,9 +255,11 @@ struct SettingsDialogView: View {
             .padding(.leading, 14)
     }
 
+    // MARK: - Tab 0: 通用
+
     @ViewBuilder
-    private func appearancePage(pal: ThemePalette) -> some View {
-        settingsSection(pal: pal) {
+    private func generalPage(pal: ThemePalette) -> some View {
+        settingsSection(title: "外观与窗口", pal: pal) {
             settingRow(title: "界面字号", desc: "调整列表文字和行高", pal: pal) {
                 HStack(spacing: 6) {
                     NumericStepperView(value: $draft.fontSize, range: 12...20, palette: pal)
@@ -315,11 +305,67 @@ struct SettingsDialogView: View {
                 isOn: $draft.hideAfterLaunch,
                 pal: pal
             )
+
+            rowDivider(pal: pal)
+
+            toggleRow(
+                title: "关闭窗口时最小化到菜单栏",
+                desc: "点关闭按钮不退出，保留热键",
+                isOn: $draft.minimizeOnClose,
+                pal: pal
+            )
+        }
+
+        settingsSection(title: "诊断与更新", pal: pal) {
+            settingRow(
+                title: "运行日志级别",
+                desc: "默认关闭，排查问题时再开启",
+                tip: "日志保存在应用数据目录的 workspace_manager.log。",
+                pal: pal
+            ) {
+                Picker("运行日志级别", selection: $draft.logLevel) {
+                    ForEach(LogLevel.allCases) { lvl in
+                        Text(lvl.displayName).tag(lvl.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 196)
+            }
+
+            rowDivider(pal: pal)
+
+            toggleRow(
+                title: "启动时自动检查更新",
+                desc: "打开应用时自动检测新版本",
+                isOn: Binding(
+                    get: { state.updateController.autoCheckEnabled },
+                    set: { state.updateController.autoCheckEnabled = $0 }
+                ),
+                pal: pal
+            )
+
+            rowDivider(pal: pal)
+
+            settingRow(
+                title: "当前版本 v\(state.updateController.currentVersion)",
+                desc: "检查并下载最新版本",
+                pal: pal
+            ) {
+                Button("检查更新") {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        state.updateController.checkForUpdatesManually(openSheet: true)
+                    }
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+            }
         }
     }
 
+    // MARK: - Tab 1: 工作区
+
     @ViewBuilder
-    private func sessionPage(pal: ThemePalette) -> some View {
+    private func workspacePage(pal: ThemePalette) -> some View {
         settingsSection(title: "历史与备份", pal: pal) {
             settingRow(title: "自动快照频率", desc: "定期记录最近打开的文件", pal: pal) {
                 HStack(spacing: 6) {
@@ -355,14 +401,20 @@ struct SettingsDialogView: View {
                 restoreLimitItem(label: "PPT", value: $draft.restoreWppCount, pal: pal)
                 restoreLimitItem(label: "PDF", value: $draft.restorePdfCount, pal: pal)
             }
-            .padding(14)
+            .padding(18)
         }
     }
 
+    // MARK: - Tab 2: 热键
+
     @ViewBuilder
-    private func systemPage(pal: ThemePalette) -> some View {
+    private func hotkeysPage(pal: ThemePalette) -> some View {
         let conflict = HotkeyHelper.checkConflict(draft.globalHotkey, otherHotkey: draft.aiQuickHotkey)
-        settingsSection(title: "快捷键与窗口", pal: pal) {
+        settingsSection(
+            title: "全局快捷键",
+            footer: "点击右侧录制框直接按下组合键，按 Backspace 清空禁用。",
+            pal: pal
+        ) {
             settingRow(
                 title: "唤醒主窗口快捷键",
                 desc: "任意界面一键呼出或隐藏",
@@ -385,65 +437,271 @@ struct SettingsDialogView: View {
 
             rowDivider(pal: pal)
 
-            toggleRow(
-                title: "关闭窗口时最小化到菜单栏",
-                desc: "点关闭按钮不退出，保留热键",
-                isOn: $draft.minimizeOnClose,
+            settingRow(
+                title: "快捷提问浮窗热键",
+                desc: "不切回主窗口，随时提问",
+                tip: "默认 Ctrl+Alt+Space。按 Backspace 清空禁用。",
                 pal: pal
-            )
+            ) {
+                ShortcutRecorderField(
+                    shortcut: $draft.aiQuickHotkey,
+                    placeholder: "点击录制",
+                    pal: pal
+                )
+            }
 
             rowDivider(pal: pal)
 
-            settingRow(
-                title: "运行日志级别",
-                desc: "默认关闭，排查问题时再开启",
-                tip: "日志保存在应用数据目录的 workspace_manager.log。",
+            toggleRow(
+                title: "浮窗失焦时自动隐藏",
+                desc: "点击其他应用时自动收起",
+                isOn: $draft.aiQuickHideOnBlur,
                 pal: pal
-            ) {
-                Picker("运行日志级别", selection: $draft.logLevel) {
-                    ForEach(LogLevel.allCases) { lvl in
-                        Text(lvl.displayName).tag(lvl.rawValue)
+            )
+        }
+    }
+
+    // MARK: - Tab 3: 模型 (Glosslet-inspired clean full-width table)
+
+    @ViewBuilder
+    private func modelsPage(pal: ThemePalette) -> some View {
+        let allRows = SettingsLayoutPolicy.buildModelRows(
+            defaultProvider: draft.aiProvider,
+            defaultGeminiModelId: draft.aiDefaultModel,
+            defaultGrokModelId: draft.aiGrokModelId,
+            geminiMode: draft.aiGeminiConnectionMode,
+            geminiACPReady: ACPConfigParser.resolveExecutablePath(configured: draft.aiACPExecutablePath) != nil,
+            geminiAPIKeyReady: !draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            grokSignedIn: ai.grokSignedIn,
+            grokAPIKeyReady: !draft.aiGrokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            acpModels: ai.acpModels,
+            apiModels: ai.availableModels,
+            grokModelIDs: ai.grokModelIDs
+        )
+        let rows = SettingsLayoutPolicy.filterModelRows(allRows, filter: draft.modelFilter)
+        let selectedRow = rows.first { $0.id == draft.selectedModelRowId }
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text("可用模型（\(rows.count)）")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(hex: pal.textSec))
+                Spacer()
+                Picker("筛选服务商", selection: $draft.modelFilter) {
+                    ForEach(SettingsModelFilter.allCases) { f in
+                        Text(f.title).tag(f)
                     }
                 }
+                .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 196)
+                .frame(width: 210)
             }
-        }
 
-        settingsSection(title: "软件更新", pal: pal) {
-            toggleRow(
-                title: "启动时自动检查更新",
-                desc: "打开应用时自动检测新版本",
-                isOn: Binding(
-                    get: { state.updateController.autoCheckEnabled },
-                    set: { state.updateController.autoCheckEnabled = $0 }
-                ),
-                pal: pal
-            )
+            // Full-width table card
+            VStack(spacing: 0) {
+                // Header
+                HStack(spacing: 0) {
+                    modelHeaderCell("模型", width: 170, alignment: .leading, pal: pal)
+                    modelHeaderDivider(pal: pal)
+                    modelHeaderCell("来源", width: 62, alignment: .center, pal: pal)
+                    modelHeaderDivider(pal: pal)
+                    modelHeaderCell("思考档位", width: 132, alignment: .leading, pal: pal)
+                    modelHeaderDivider(pal: pal)
+                    modelHeaderCell("服务商", width: 72, alignment: .leading, pal: pal)
+                    modelHeaderDivider(pal: pal)
+                    modelHeaderCell("模型 ID", width: nil, alignment: .leading, pal: pal)
+                    modelHeaderDivider(pal: pal)
+                    modelHeaderCell("默认", width: 52, alignment: .center, pal: pal)
+                }
+                .frame(height: 30)
+                .background(Color(hex: pal.isDark ? pal.bgElevated : "#F6F7F9"))
 
-            rowDivider(pal: pal)
+                Rectangle()
+                    .fill(Color(hex: pal.divider))
+                    .frame(height: 1)
 
-            settingRow(
-                title: "当前版本 v\(state.updateController.currentVersion)",
-                desc: "检查并下载最新版本",
-                pal: pal
-            ) {
-                Button("检查更新") {
-                    dismiss()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        state.updateController.checkForUpdatesManually(openSheet: true)
+                if rows.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "cpu")
+                            .font(.system(size: 24))
+                            .foregroundStyle(Color(hex: pal.textMuted))
+                        Text(allRows.isEmpty ? "尚未配置可用的 AI 服务" : "当前筛选下暂无模型")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color(hex: pal.textSec))
+                        if allRows.isEmpty {
+                            Button("前往「账号与密钥」") {
+                                draft.selectedTab = .accounts
+                            }
+                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                                let isSelected = draft.selectedModelRowId == row.id
+                                modelTableRow(row, isEven: idx % 2 == 0, isSelected: isSelected, pal: pal)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        draft.selectedModelRowId = row.id
+                                    }
+                                    .simultaneousGesture(
+                                        TapGesture(count: 2).onEnded {
+                                            applyDefaultModel(row)
+                                        }
+                                    )
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .background(Color(hex: pal.bgCard))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: pal.borderLight), lineWidth: 1))
+            .cornerRadius(10)
+
+            // Bottom toolbar under table (Glosslet rhythm)
+            HStack(spacing: 8) {
+                Button("设为默认") {
+                    if let selectedRow {
+                        applyDefaultModel(selectedRow)
                     }
                 }
                 .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                .disabled(!SettingsLayoutPolicy.canSetAsDefault(selectedRow: selectedRow))
+
+                if !draft.modelSyncStatus.isEmpty {
+                    Text(draft.modelSyncStatus)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Button(draft.modelSyncBusy ? "同步中…" : "同步模型") {
+                    draft.modelSyncBusy = true
+                    draft.modelSyncStatus = ""
+                    Task {
+                        await ai.refreshSignedInModelLists()
+                        await MainActor.run {
+                            draft.modelSyncBusy = false
+                            let count = ai.chatModelChoices.count
+                            draft.modelSyncStatus = "已同步 \(count) 个模型"
+                        }
+                    }
+                }
+                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                .disabled(draft.modelSyncBusy)
             }
+
+            Text("默认模型仅用于新会话与快捷浮窗，双击行也可快速设为默认。")
+                .font(.system(size: 11))
+                .foregroundStyle(Color(hex: pal.textMuted))
+                .padding(.leading, 2)
+        }
+    }
+
+    private func applyDefaultModel(_ row: SettingsModelTableRow) {
+        draft.aiProvider = row.provider
+        if row.provider == .gemini {
+            draft.aiDefaultModel = row.modelId
+        } else {
+            draft.aiGrokModelId = row.modelId
+        }
+        draft.selectedModelRowId = row.id
+        draft.modelSyncStatus = "已设为默认：\(row.displayName)"
+    }
+
+    @ViewBuilder
+    private func modelHeaderCell(_ title: String, width: CGFloat?, alignment: Alignment, pal: ThemePalette) -> some View {
+        let cell = Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(Color(hex: pal.textSec))
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+        if let width {
+            cell.frame(width: width, alignment: alignment)
+        } else {
+            cell.frame(maxWidth: .infinity, alignment: alignment)
         }
     }
 
     @ViewBuilder
-    private func aiPage(pal: ThemePalette) -> some View {
-        let aiConflict = HotkeyHelper.checkConflict(draft.aiQuickHotkey, otherHotkey: draft.globalHotkey)
+    private func modelHeaderDivider(pal: ThemePalette) -> some View {
+        Rectangle()
+            .fill(Color(hex: pal.borderLight))
+            .frame(width: 1, height: 14)
+    }
+
+    @ViewBuilder
+    private func modelTableRow(_ row: SettingsModelTableRow, isEven: Bool, isSelected: Bool, pal: ThemePalette) -> some View {
+        let bg: Color = isSelected
+            ? Color(hex: pal.accentTint)
+            : (isEven ? Color.clear : Color(hex: pal.text).opacity(pal.isDark ? 0.03 : 0.02))
+
+        HStack(spacing: 0) {
+            Text(row.displayName)
+                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(Color(hex: pal.textStrong))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, 10)
+                .frame(width: 170, alignment: .leading)
+
+            Text(row.sourceLabel)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color(hex: row.sourceLabel == "订阅" ? (pal.isDark ? "#34D399" : "#059669") : pal.textSec))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color(hex: row.sourceLabel == "订阅" ? (pal.isDark ? "#064E3B" : "#ECFDF5") : pal.bgWin))
+                .cornerRadius(4)
+                .frame(width: 62, alignment: .center)
+
+            Text(row.thinkingSummary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(hex: row.thinkingSummary == "—" ? pal.textMuted : pal.textSec))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(width: 132, alignment: .leading)
+
+            Text(row.providerLabel)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: pal.textSec))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(width: 72, alignment: .leading)
+
+            Text(row.modelId)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(Color(hex: pal.textMuted))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Group {
+                if row.isDefault {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(Color(hex: pal.accentText))
+                } else {
+                    Color.clear.frame(width: 12, height: 12)
+                }
+            }
+            .frame(width: 52, alignment: .center)
+        }
+        .frame(height: 34)
+        .background(bg)
+    }
+
+    // MARK: - Tab 4: 账号与密钥
+
+    @ViewBuilder
+    private func accountsPage(pal: ThemePalette) -> some View {
         settingsSection(
-            title: "供应商与凭据",
+            title: "默认服务与凭据",
             footer: "密钥仅存于本机钥匙串，切换默认服务不影响已有会话。",
             pal: pal
         ) {
@@ -464,412 +722,410 @@ struct SettingsDialogView: View {
             rowDivider(pal: pal)
 
             if draft.aiProvider == .grok {
-                settingRow(title: "Grok 账号", desc: "使用订阅账号登录", pal: pal) {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        if ai.grokSignedIn {
-                            HStack(spacing: 8) {
-                                Text(ai.grokAccountLabel.isEmpty ? "已登录" : ai.grokAccountLabel)
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(Color(hex: pal.textStrong))
-                                    .lineLimit(1)
-                                Button("退出登录") {
-                                    let account = ai.grokAccountLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    let who = account.isEmpty || account == "已登录" ? "当前 Grok 账号" : account
-                                    AppAlertPresenter.confirm(
-                                        palette: pal,
-                                        tone: .destructive,
-                                        symbol: "rectangle.portrait.and.arrow.right",
-                                        title: "退出 Grok 登录",
-                                        message: "退出 \(who) 后，对话将改用 API Key；未配置 Key 时将无法继续使用 Grok。",
-                                        confirmTitle: "退出登录",
-                                        isDestructive: true,
-                                        onConfirm: {
-                                            ai.signOutOfGrok()
-                                        }
-                                    )
-                                }
-                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                            }
-                        } else {
-                            Button(ai.grokLoginBusy ? "登录中…" : "用 Grok 账号登录") {
-                                ai.signInToGrok()
-                            }
-                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                            .disabled(ai.grokLoginBusy)
-                        }
-                        if !ai.grokLoginHint.isEmpty {
-                            Text(ai.grokLoginHint)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color(hex: pal.textSec))
-                                .multilineTextAlignment(.trailing)
-                                .textSelection(.enabled)
-                        }
-                    }
-                }
-
-                rowDivider(pal: pal)
-
-                settingRow(title: "Grok API Key", desc: "按量计费接口密钥（可选）", pal: pal) {
-                    VStack(alignment: .trailing, spacing: 5) {
-                        HStack(spacing: 6) {
-                            SecureField("xai-...", text: $draft.aiGrokAPIKey)
-                                .textFieldStyle(.plain)
-                                .clearInputOnEscape($draft.aiGrokAPIKey)
-                                .font(.system(size: 12.5))
-                                .padding(.horizontal, 10)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 26)
-                                .background(Color(hex: pal.bgElevated))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                                .cornerRadius(6)
-                            Button("测试") {
-                                let key = draft.aiGrokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let timeout = draft.aiTimeoutSeconds
-                                guard !key.isEmpty else {
-                                    draft.aiTestStatus = "请先输入 API Key"
-                                    return
-                                }
-                                draft.aiTesting = true
-                                draft.aiTestStatus = ""
-                                Task {
-                                    do {
-                                        let ids = try await GrokClient.fetchModels(
-                                            apiKey: key,
-                                            proxyURL: proxy,
-                                            timeoutSeconds: timeout
-                                        )
-                                        await MainActor.run {
-                                            ai.applyFetchedGrokModels(ids)
-                                            if !ids.contains(draft.aiGrokModelId), let first = ids.first {
-                                                draft.aiGrokModelId = first
-                                            }
-                                            draft.aiTesting = false
-                                            draft.aiTestStatus = "连接成功，已同步 \(ids.count) 个可用模型"
-                                        }
-                                    } catch {
-                                        await MainActor.run {
-                                            draft.aiTesting = false
-                                            draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
-                                        }
-                                    }
-                                }
-                            }
-                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                            .disabled(draft.aiTesting)
-                        }
-                        .frame(width: 304)
-                        if !draft.aiTestStatus.isEmpty {
-                            Text(draft.aiTestStatus)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 304, alignment: .trailing)
-                        }
-                    }
-                }
+                grokAccountRows(pal: pal)
             } else {
-                settingRow(title: "连接方式", desc: "ACP 复用本机 Google 订阅", pal: pal) {
-                    Picker("连接方式", selection: $draft.aiGeminiConnectionMode) {
-                        ForEach(GeminiConnectionMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
+                geminiAccountRows(pal: pal)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func grokAccountRows(pal: ThemePalette) -> some View {
+        settingRow(title: "Grok 账号", desc: "使用订阅账号登录", pal: pal) {
+            VStack(alignment: .trailing, spacing: 6) {
+                if ai.grokSignedIn {
+                    HStack(spacing: 8) {
+                        Text(ai.grokAccountLabel.isEmpty ? "已登录" : ai.grokAccountLabel)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color(hex: pal.textStrong))
+                            .lineLimit(1)
+                        Button("退出登录") {
+                            let account = ai.grokAccountLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let who = account.isEmpty || account == "已登录" ? "当前 Grok 账号" : account
+                            AppAlertPresenter.confirm(
+                                palette: pal,
+                                tone: .destructive,
+                                symbol: "rectangle.portrait.and.arrow.right",
+                                title: "退出 Grok 登录",
+                                message: "退出 \(who) 后，对话将改用 API Key；未配置 Key 时将无法继续使用 Grok。",
+                                confirmTitle: "退出登录",
+                                isDestructive: true,
+                                onConfirm: {
+                                    ai.signOutOfGrok()
+                                }
+                            )
                         }
+                        .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 210)
+                } else {
+                    Button(ai.grokLoginBusy ? "登录中…" : "用 Grok 账号登录") {
+                        ai.signInToGrok()
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                    .disabled(ai.grokLoginBusy)
                 }
-
-                if draft.aiGeminiConnectionMode == .acp {
-                    rowDivider(pal: pal)
-
-                    let resolvedACP = ACPConfigParser.resolveExecutablePath(configured: draft.aiACPExecutablePath)
-                    settingRow(title: "ACP 名称", desc: "界面上显示的名称", pal: pal) {
-                        TextField("Antigravity CLI (agy)", text: $draft.aiACPName)
-                            .textFieldStyle(.plain)
-                            .clearInputOnEscape($draft.aiACPName)
-                            .font(.system(size: 12))
-                            .padding(.horizontal, 10)
-                            .frame(width: 304, height: 26)
-                            .background(Color(hex: pal.bgElevated))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                            .cornerRadius(6)
-                    }
-
-                    rowDivider(pal: pal)
-
-                    settingRow(
-                        title: "可执行文件",
-                        desc: resolvedACP.map { "已检测到：\($0)" } ?? "未检测到，请安装 agy 或手动指定",
-                        pal: pal
-                    ) {
-                        HStack(spacing: 6) {
-                            TextField("留空自动探测 agy", text: $draft.aiACPExecutablePath)
-                                .textFieldStyle(.plain)
-                                .clearInputOnEscape($draft.aiACPExecutablePath)
-                                .font(.system(size: 12))
-                                .padding(.horizontal, 10)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 26)
-                                .background(Color(hex: pal.bgElevated))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                                .cornerRadius(6)
-                            Button("选择…") {
-                                let panel = NSOpenPanel()
-                                panel.title = "选择 ACP 可执行文件"
-                                panel.canChooseFiles = true
-                                panel.canChooseDirectories = false
-                                panel.allowsMultipleSelection = false
-                                panel.showsHiddenFiles = true
-                                if panel.runModal() == .OK, let url = panel.url {
-                                    draft.aiACPExecutablePath = url.path
-                                    draft.aiACPTestStatus = ""
-                                }
-                            }
-                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                        }
-                        .frame(width: 304)
-                    }
-
-                    rowDivider(pal: pal)
-
-                    settingRow(title: "连接与登录", desc: "登录 Google 账号或测试连通性", pal: pal) {
-                        VStack(alignment: .trailing, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Button("终端登录") {
-                                    ai.openACPTerminalLogin(configuredPath: draft.aiACPExecutablePath)
-                                }
-                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                                .disabled(resolvedACP == nil)
-
-                                Button(draft.aiACPTesting ? "检测中…" : "测试连接") {
-                                    let cfg = ACPAgentConfig(
-                                        name: draft.aiACPName.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        executablePath: draft.aiACPExecutablePath,
-                                        argumentsText: draft.aiACPArgumentsText,
-                                        environmentText: draft.aiACPEnvironmentText,
-                                        sandboxEnabled: draft.aiACPSandboxEnabled,
-                                        idleTimeoutSeconds: ai.config.acpConfig.idleTimeoutSeconds
-                                    )
-                                    let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    draft.aiACPTesting = true
-                                    draft.aiACPTestStatus = ""
-                                    Task {
-                                        do {
-                                            let res = try await GeminiACPClient.shared.testConnection(config: cfg, proxyURL: proxy)
-                                            await MainActor.run {
-                                                draft.aiACPTesting = false
-                                                if let sInfo = res.sessionInfo {
-                                                    ai.applyFetchedACPModels(sInfo)
-                                                    let tierSuffix = sInfo.tierName.map { " · \($0)" } ?? ""
-                                                    let countSuffix = sInfo.configModels.isEmpty ? "" : " · 已同步 \(sInfo.configModels.count) 个模型"
-                                                    draft.aiACPTestStatus = "连接成功 · \(res.serverName) \(res.serverVersion)\(tierSuffix)\(countSuffix)"
-                                                } else {
-                                                    draft.aiACPTestStatus = "连接成功 · \(res.serverName) \(res.serverVersion)"
-                                                }
-                                            }
-                                        } catch {
-                                            await MainActor.run {
-                                                draft.aiACPTesting = false
-                                                let kind = ACPErrorClassifier.classify(code: nil, message: error.localizedDescription)
-                                                if kind == .authRequired {
-                                                    draft.aiACPTestStatus = "尚未登录 Google 账号"
-                                                    let configuredPath = draft.aiACPExecutablePath
-                                                    AppAlertPresenter.confirm(
-                                                        palette: pal,
-                                                        tone: .info,
-                                                        symbol: "terminal.fill",
-                                                        title: "ACP 尚未登录",
-                                                        message: "是否打开终端执行 agy acp --login 完成 Google 账号登录？",
-                                                        confirmTitle: "打开终端登录",
-                                                        onConfirm: {
-                                                            ai.openACPTerminalLogin(configuredPath: configuredPath)
-                                                        }
-                                                    )
-                                                } else {
-                                                    draft.aiACPTestStatus = "连接失败：\(error.localizedDescription)"
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                                .disabled(draft.aiACPTesting)
-                            }
-                            if !draft.aiACPTestStatus.isEmpty {
-                                Text(draft.aiACPTestStatus)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color(hex: draft.aiACPTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
-                                    .multilineTextAlignment(.trailing)
-                                    .frame(width: 304, alignment: .trailing)
-                            }
-                        }
-                    }
-
-                    rowDivider(pal: pal)
-
-                    toggleRow(
-                        title: "沙箱模式",
-                        desc: "限制命令行执行权限（推荐）",
-                        isOn: $draft.aiACPSandboxEnabled,
-                        pal: pal
-                    )
-
-                    rowDivider(pal: pal)
-
-                    DisclosureGroup("高级参数与环境变量") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("启动参数（每行一个）")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color(hex: pal.textSec))
-                            TextEditor(text: $draft.aiACPArgumentsText)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .scrollContentBackground(.hidden)
-                                .frame(height: 64)
-                                .padding(6)
-                                .background(Color(hex: pal.bgElevated))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                                .cornerRadius(6)
-
-                            Text("环境变量（每行 KEY=VALUE，# 开头为注释）")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color(hex: pal.textSec))
-                            TextEditor(text: $draft.aiACPEnvironmentText)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .scrollContentBackground(.hidden)
-                                .frame(height: 56)
-                                .padding(6)
-                                .background(Color(hex: pal.bgElevated))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                                .cornerRadius(6)
-                        }
-                        .padding(.top, 8)
-                        .padding(.bottom, 2)
-                    }
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color(hex: pal.text))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                if !ai.grokLoginHint.isEmpty {
+                    Text(ai.grokLoginHint)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
                 }
+            }
+        }
 
-                rowDivider(pal: pal)
+        rowDivider(pal: pal)
 
-                settingRow(
-                    title: draft.aiGeminiConnectionMode == .acp ? "Gemini API Key（备用）" : "Gemini API Key",
-                    desc: draft.aiGeminiConnectionMode == .acp ? "仅在订阅超额且经你确认后使用" : "按量计费接口密钥",
-                    pal: pal
-                ) {
-                    VStack(alignment: .trailing, spacing: 5) {
-                        HStack(spacing: 6) {
-                            SecureField("AIza...", text: $draft.aiApiKey)
-                                .clearInputOnEscape($draft.aiApiKey)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12.5))
-                                .padding(.horizontal, 10)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 26)
-                                .background(Color(hex: pal.bgElevated))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
-                                .cornerRadius(6)
-                            if draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Button("导入") {
-                                    let imported = KeychainHelper.importFromLegacyKeychain()
-                                    if !imported.isEmpty {
-                                        draft.aiApiKey = imported
-                                        draft.aiTestStatus = "已从旧钥匙串导入，点击「保存设置」即可使用"
-                                    } else {
-                                        draft.aiTestStatus = "未在旧钥匙串中找到已保存的 API Key"
-                                    }
-                                }
-                                .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                                .help("从旧钥匙串导入")
-                            }
-                            Button("测试") {
-                                let key = draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let base = draft.aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let timeout = draft.aiTimeoutSeconds
-                                guard !key.isEmpty else {
-                                    draft.aiTestStatus = "请先输入 API Key"
-                                    return
-                                }
-                                draft.aiTesting = true
-                                draft.aiTestStatus = ""
-                                Task {
-                                    do {
-                                        let models = try await GeminiClient.fetchAvailableModels(
-                                            apiKey: key,
-                                            baseURL: base,
-                                            proxyURL: proxy,
-                                            timeoutSeconds: timeout
-                                        )
-                                        await MainActor.run {
-                                            ai.applyFetchedModels(models)
-                                            draft.aiTesting = false
-                                            draft.aiTestStatus = "连接成功，已同步 \(models.count) 个可用模型"
-                                        }
-                                    } catch {
-                                        await MainActor.run {
-                                            draft.aiTesting = false
-                                            draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
-                                        }
-                                    }
-                                }
-                            }
-                            .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
-                            .disabled(draft.aiTesting)
-                        }
-                        .frame(width: 304)
-                        if !draft.aiTestStatus.isEmpty {
-                            Text(draft.aiTestStatus)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 304, alignment: .trailing)
-                        }
-                    }
-                }
-
-                rowDivider(pal: pal)
-
-                settingRow(
-                    title: "API Base URL",
-                    desc: "留空使用官方地址，可填兼容网关",
-                    pal: pal
-                ) {
-                    TextField(
-                        "",
-                        text: $draft.aiBaseURL,
-                        prompt: Text(verbatim: "https://generativelanguage.googleapis.com")
-                            .foregroundColor(Color(hex: pal.textMuted))
-                    )
+        settingRow(title: "Grok API Key", desc: "按量计费接口密钥（可选）", pal: pal) {
+            VStack(alignment: .trailing, spacing: 5) {
+                HStack(spacing: 6) {
+                    SecureField("xai-...", text: $draft.aiGrokAPIKey)
                         .textFieldStyle(.plain)
-                        .clearInputOnEscape($draft.aiBaseURL)
+                        .clearInputOnEscape($draft.aiGrokAPIKey)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 26)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                        .cornerRadius(6)
+                    Button("测试") {
+                        let key = draft.aiGrokAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let timeout = draft.aiTimeoutSeconds
+                        guard !key.isEmpty else {
+                            draft.aiTestStatus = "请先输入 API Key"
+                            return
+                        }
+                        draft.aiTesting = true
+                        draft.aiTestStatus = ""
+                        Task {
+                            do {
+                                let ids = try await GrokClient.fetchModels(apiKey: key, proxyURL: proxy, timeoutSeconds: timeout)
+                                await MainActor.run {
+                                    ai.applyFetchedGrokModels(ids)
+                                    if !ids.contains(draft.aiGrokModelId), let first = ids.first {
+                                        draft.aiGrokModelId = first
+                                    }
+                                    draft.aiTesting = false
+                                    draft.aiTestStatus = "连接成功，已同步 \(ids.count) 个可用模型"
+                                }
+                            } catch {
+                                await MainActor.run {
+                                    draft.aiTesting = false
+                                    draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                    .disabled(draft.aiTesting)
+                }
+                .frame(width: 316)
+                if !draft.aiTestStatus.isEmpty {
+                    Text(draft.aiTestStatus)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 316, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func geminiAccountRows(pal: ThemePalette) -> some View {
+        settingRow(title: "连接方式", desc: "ACP 复用本机 Google 订阅", pal: pal) {
+            Picker("连接方式", selection: $draft.aiGeminiConnectionMode) {
+                ForEach(GeminiConnectionMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 210)
+        }
+
+        if draft.aiGeminiConnectionMode == .acp {
+            rowDivider(pal: pal)
+
+            let resolvedACP = ACPConfigParser.resolveExecutablePath(configured: draft.aiACPExecutablePath)
+            settingRow(title: "ACP 名称", desc: "界面上显示的名称", pal: pal) {
+                TextField("Antigravity CLI (agy)", text: $draft.aiACPName)
+                    .textFieldStyle(.plain)
+                    .clearInputOnEscape($draft.aiACPName)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 10)
+                    .frame(width: 316, height: 26)
+                    .background(Color(hex: pal.bgElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                    .cornerRadius(6)
+            }
+
+            rowDivider(pal: pal)
+
+            settingRow(
+                title: "可执行文件",
+                desc: resolvedACP.map { "已检测到：\($0)" } ?? "未检测到，请安装 agy 或手动指定",
+                pal: pal
+            ) {
+                HStack(spacing: 6) {
+                    TextField("留空自动探测 agy", text: $draft.aiACPExecutablePath)
+                        .textFieldStyle(.plain)
+                        .clearInputOnEscape($draft.aiACPExecutablePath)
                         .font(.system(size: 12))
                         .padding(.horizontal, 10)
-                        .frame(width: 304, height: 26)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 26)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                        .cornerRadius(6)
+                    Button("选择…") {
+                        let panel = NSOpenPanel()
+                        panel.title = "选择 ACP 可执行文件"
+                        panel.canChooseFiles = true
+                        panel.canChooseDirectories = false
+                        panel.allowsMultipleSelection = false
+                        panel.showsHiddenFiles = true
+                        if panel.runModal() == .OK, let url = panel.url {
+                            draft.aiACPExecutablePath = url.path
+                            draft.aiACPTestStatus = ""
+                        }
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                }
+                .frame(width: 316)
+            }
+
+            rowDivider(pal: pal)
+
+            settingRow(title: "连接与登录", desc: "登录 Google 账号或测试连通性", pal: pal) {
+                VStack(alignment: .trailing, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Button("终端登录") {
+                            ai.openACPTerminalLogin(configuredPath: draft.aiACPExecutablePath)
+                        }
+                        .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                        .disabled(resolvedACP == nil)
+
+                        Button(draft.aiACPTesting ? "检测中…" : "测试连接") {
+                            let cfg = ACPAgentConfig(
+                                name: draft.aiACPName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                executablePath: draft.aiACPExecutablePath,
+                                argumentsText: draft.aiACPArgumentsText,
+                                environmentText: draft.aiACPEnvironmentText,
+                                sandboxEnabled: draft.aiACPSandboxEnabled,
+                                idleTimeoutSeconds: ai.config.acpConfig.idleTimeoutSeconds
+                            )
+                            let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                            draft.aiACPTesting = true
+                            draft.aiACPTestStatus = ""
+                            Task {
+                                do {
+                                    let res = try await GeminiACPClient.shared.testConnection(config: cfg, proxyURL: proxy)
+                                    await MainActor.run {
+                                        draft.aiACPTesting = false
+                                        if let sInfo = res.sessionInfo {
+                                            ai.applyFetchedACPModels(sInfo)
+                                            let tierSuffix = sInfo.tierName.map { " · \($0)" } ?? ""
+                                            let countSuffix = sInfo.configModels.isEmpty ? "" : " · 已同步 \(sInfo.configModels.count) 个模型"
+                                            draft.aiACPTestStatus = "连接成功 · \(res.serverName) \(res.serverVersion)\(tierSuffix)\(countSuffix)"
+                                        } else {
+                                            draft.aiACPTestStatus = "连接成功 · \(res.serverName) \(res.serverVersion)"
+                                        }
+                                    }
+                                } catch {
+                                    await MainActor.run {
+                                        draft.aiACPTesting = false
+                                        let kind = ACPErrorClassifier.classify(code: nil, message: error.localizedDescription)
+                                        if kind == .authRequired {
+                                            draft.aiACPTestStatus = "尚未登录 Google 账号"
+                                            let configuredPath = draft.aiACPExecutablePath
+                                            AppAlertPresenter.confirm(
+                                                palette: pal,
+                                                tone: .info,
+                                                symbol: "terminal.fill",
+                                                title: "ACP 尚未登录",
+                                                message: "是否打开终端执行 agy acp --login 完成 Google 账号登录？",
+                                                confirmTitle: "打开终端登录",
+                                                onConfirm: {
+                                                    ai.openACPTerminalLogin(configuredPath: configuredPath)
+                                                }
+                                            )
+                                        } else {
+                                            draft.aiACPTestStatus = "连接失败：\(error.localizedDescription)"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                        .disabled(draft.aiACPTesting)
+                    }
+                    if !draft.aiACPTestStatus.isEmpty {
+                        Text(draft.aiACPTestStatus)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: draft.aiACPTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 316, alignment: .trailing)
+                    }
+                }
+            }
+
+            rowDivider(pal: pal)
+
+            toggleRow(
+                title: "沙箱模式",
+                desc: "限制命令行执行权限（推荐）",
+                isOn: $draft.aiACPSandboxEnabled,
+                pal: pal
+            )
+
+            rowDivider(pal: pal)
+
+            DisclosureGroup("高级参数与环境变量") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("启动参数（每行一个）")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                    TextEditor(text: $draft.aiACPArgumentsText)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 60)
+                        .padding(6)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                        .cornerRadius(6)
+
+                    Text("环境变量（每行 KEY=VALUE，# 开头为注释）")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(hex: pal.textSec))
+                    TextEditor(text: $draft.aiACPEnvironmentText)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 52)
+                        .padding(6)
                         .background(Color(hex: pal.bgElevated))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                         .cornerRadius(6)
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Color(hex: pal.text))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
 
-                rowDivider(pal: pal)
+        rowDivider(pal: pal)
 
-                toggleRow(
-                    title: "自动生成追问建议",
-                    desc: "回复后自动推荐下一步问题",
-                    isOn: $draft.aiAutoFollowUp,
-                    pal: pal
-                )
+        settingRow(
+            title: draft.aiGeminiConnectionMode == .acp ? "Gemini API Key（备用）" : "Gemini API Key",
+            desc: draft.aiGeminiConnectionMode == .acp ? "仅在订阅超额且经你确认后使用" : "按量计费接口密钥",
+            pal: pal
+        ) {
+            VStack(alignment: .trailing, spacing: 5) {
+                HStack(spacing: 6) {
+                    SecureField("AIza...", text: $draft.aiApiKey)
+                        .clearInputOnEscape($draft.aiApiKey)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 26)
+                        .background(Color(hex: pal.bgElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+                        .cornerRadius(6)
+                    if draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("导入") {
+                            let imported = KeychainHelper.importFromLegacyKeychain()
+                            if !imported.isEmpty {
+                                draft.aiApiKey = imported
+                                draft.aiTestStatus = "已从旧钥匙串导入，点击「保存设置」即可使用"
+                            } else {
+                                draft.aiTestStatus = "未在旧钥匙串中找到已保存的 API Key"
+                            }
+                        }
+                        .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                        .help("从旧钥匙串导入")
+                    }
+                    Button("测试") {
+                        let key = draft.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let base = draft.aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let proxy = draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let timeout = draft.aiTimeoutSeconds
+                        guard !key.isEmpty else {
+                            draft.aiTestStatus = "请先输入 API Key"
+                            return
+                        }
+                        draft.aiTesting = true
+                        draft.aiTestStatus = ""
+                        Task {
+                            do {
+                                let models = try await GeminiClient.fetchAvailableModels(
+                                    apiKey: key,
+                                    baseURL: base,
+                                    proxyURL: proxy,
+                                    timeoutSeconds: timeout
+                                )
+                                await MainActor.run {
+                                    ai.applyFetchedModels(models)
+                                    draft.aiTesting = false
+                                    draft.aiTestStatus = "连接成功，已同步 \(models.count) 个可用模型"
+                                }
+                            } catch {
+                                await MainActor.run {
+                                    draft.aiTesting = false
+                                    draft.aiTestStatus = "连接失败：\(error.localizedDescription)"
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(CardButtonStyle(palette: pal, fontSize: 12, height: 26))
+                    .disabled(draft.aiTesting)
+                }
+                .frame(width: 316)
+                if !draft.aiTestStatus.isEmpty {
+                    Text(draft.aiTestStatus)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(hex: draft.aiTestStatus.hasPrefix("连接成功") ? pal.accent : pal.danger))
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 316, alignment: .trailing)
+                }
             }
         }
 
+        rowDivider(pal: pal)
+
+        settingRow(title: "API Base URL", desc: "留空使用官方地址，可填兼容网关", pal: pal) {
+            TextField(
+                "",
+                text: $draft.aiBaseURL,
+                prompt: Text(verbatim: "https://generativelanguage.googleapis.com")
+                    .foregroundColor(Color(hex: pal.textMuted))
+            )
+            .textFieldStyle(.plain)
+            .clearInputOnEscape($draft.aiBaseURL)
+            .font(.system(size: 12))
+            .padding(.horizontal, 10)
+            .frame(width: 316, height: 26)
+            .background(Color(hex: pal.bgElevated))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
+            .cornerRadius(6)
+        }
+    }
+
+    // MARK: - Tab 5: 网络与提示
+
+    @ViewBuilder
+    private func networkPage(pal: ThemePalette) -> some View {
+        let envProxy = UXDisplayHelpers.detectEnvironmentProxy()
         settingsSection(
             title: "网络与超时",
             footer: "同时适用于 Gemini 与 Grok。",
             pal: pal
         ) {
-            let envProxy = UXDisplayHelpers.detectEnvironmentProxy()
             settingRow(
                 title: "专用代理",
                 desc: "留空跟随系统代理，支持 HTTP / SOCKS5",
@@ -903,11 +1159,17 @@ struct SettingsDialogView: View {
                                     let res = try await GeminiClient.testProxyConnectivity(proxyURL: proxy)
                                     await MainActor.run {
                                         draft.aiProxyTesting = false
-                                        draft.aiProxyTestStatus = "可用（HTTP \(res.statusCode) · \(res.latencyMs) ms）"
+                                        draft.aiProxyTestOK = true
+                                        draft.aiProxyTestStatus = SettingsLayoutPolicy.formatProxyTestSuccess(
+                                            proxy: res.proxy,
+                                            statusCode: res.statusCode,
+                                            latencyMs: res.latencyMs
+                                        )
                                     }
                                 } catch {
                                     await MainActor.run {
                                         draft.aiProxyTesting = false
+                                        draft.aiProxyTestOK = false
                                         draft.aiProxyTestStatus = "不可用：\(error.localizedDescription)"
                                     }
                                 }
@@ -917,7 +1179,7 @@ struct SettingsDialogView: View {
                         .disabled(draft.aiProxyTesting)
                         .help("访问 Google 测试是否可用")
                     }
-                    .frame(width: 304)
+                    .frame(width: 316)
 
                     if draft.aiProxyURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                        let envProxy {
@@ -934,26 +1196,22 @@ struct SettingsDialogView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Color(hex: pal.accentText))
                         }
-                        .frame(width: 304, alignment: .trailing)
+                        .frame(width: 316, alignment: .trailing)
                     }
 
                     if !draft.aiProxyTestStatus.isEmpty {
                         Text(draft.aiProxyTestStatus)
                             .font(.system(size: 11))
-                            .foregroundStyle(Color(hex: draft.aiProxyTestStatus.hasPrefix("可用") ? (pal.isDark ? "#34D399" : "#059669") : pal.danger))
+                            .foregroundStyle(Color(hex: draft.aiProxyTestOK ? (pal.isDark ? "#34D399" : "#059669") : pal.danger))
                             .multilineTextAlignment(.trailing)
-                            .frame(width: 304, alignment: .trailing)
+                            .frame(width: 316, alignment: .trailing)
                     }
                 }
             }
 
             rowDivider(pal: pal)
 
-            settingRow(
-                title: "请求超时",
-                desc: "大文件分析建议 120–300 秒",
-                pal: pal
-            ) {
+            settingRow(title: "请求超时", desc: "大文件分析建议 120–300 秒", pal: pal) {
                 HStack(spacing: 6) {
                     NumericStepperView(value: $draft.aiTimeoutSeconds, range: 30...600, palette: pal, fieldWidth: 46)
                     Text("秒")
@@ -963,33 +1221,11 @@ struct SettingsDialogView: View {
             }
         }
 
-        settingsSection(title: "快捷浮窗与提示词", pal: pal) {
-            settingRow(
-                title: "快捷提问浮窗热键",
-                desc: "不切回主窗口，随时提问",
-                tip: "默认 Ctrl+Alt+Space。按 Backspace 清空禁用。",
-                pal: pal
-            ) {
-                VStack(alignment: .trailing, spacing: 4) {
-                    ShortcutRecorderField(
-                        shortcut: $draft.aiQuickHotkey,
-                        placeholder: "点击录制",
-                        pal: pal
-                    )
-                    if aiConflict.level != "ok" {
-                        Text(aiConflict.message)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color(hex: aiConflict.level == "error" ? pal.danger : pal.textSec))
-                    }
-                }
-            }
-
-            rowDivider(pal: pal)
-
+        settingsSection(title: "对话与提示词", pal: pal) {
             toggleRow(
-                title: "失焦时自动隐藏",
-                desc: "点击其他应用时自动收起",
-                isOn: $draft.aiQuickHideOnBlur,
+                title: "自动生成追问建议",
+                desc: "回复后自动推荐下一步问题",
+                isOn: $draft.aiAutoFollowUp,
                 pal: pal
             )
 
@@ -1010,7 +1246,7 @@ struct SettingsDialogView: View {
                     .lineSpacing(3)
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .frame(height: 128)
+                    .frame(height: 150)
                     .background(Color(hex: pal.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: pal.border), lineWidth: 1))
                     .cornerRadius(6)
@@ -1019,6 +1255,8 @@ struct SettingsDialogView: View {
             .padding(.vertical, 12)
         }
     }
+
+    // MARK: - Form Row Components
 
     @ViewBuilder
     private func restoreLimitItem(label: String, value: Binding<Int>, pal: ThemePalette) -> some View {
@@ -1131,4 +1369,3 @@ struct SettingsDialogView: View {
         dismiss()
     }
 }
-
